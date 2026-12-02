@@ -19,6 +19,10 @@ const serverEnvSchema = z.object({
   WHATSAPP_BUSINESS_ACCOUNT_ID: z.string().min(1).optional(),
   META_APP_SECRET: z.string().min(1).optional(),
   CRON_SECRET: z.string().min(1).optional(),
+  // V2: Resend.com 2FA OTP & Admin Session Signing
+  RESEND_API_KEY: z.string().min(1).optional(),
+  RESEND_FROM_EMAIL: z.string().min(1).optional(),
+  ADMIN_2FA_SECRET: z.string().min(16).optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -45,5 +49,8 @@ export function getServerEnv(): ServerEnv {
     WHATSAPP_BUSINESS_ACCOUNT_ID: process.env.WHATSAPP_BUSINESS_ACCOUNT_ID,
     META_APP_SECRET: process.env.META_APP_SECRET,
     CRON_SECRET: process.env.CRON_SECRET,
+    RESEND_API_KEY: process.env.RESEND_API_KEY,
+    RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL,
+    ADMIN_2FA_SECRET: process.env.ADMIN_2FA_SECRET,
   });
 }

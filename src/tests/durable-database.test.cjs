@@ -20,6 +20,28 @@ await assert.rejects(()=>db.query('select strike_finish_job($1,$2,$3)',[triage.i
 await assert.rejects(()=>db.query('select strike_finish_job($1,$2,$3)',[triage.id,other,JSON.stringify({messageStatus:'TRIAGED',nextStage:'delivery',ai:{category:'invalid'}})]));assert.equal((await db.query("select count(*) from processing_jobs where stage='delivery'")).rows[0].count,0);
 await db.query('select strike_finish_job($1,$2,$3)',[triage.id,other,JSON.stringify({messageStatus:'DELIVERY_PENDING',delivery:{destination:'+123',payload:{}}})]);
 await db.query("insert into user_settings(user_id,notification_preferences) values($1,$2)",[user,JSON.stringify({last_inbound_at:new Date().toISOString()})]);
+// Reproduce the original stall before applying the forward migration.
+await db.query("update user_settings set notification_preferences=$1", [JSON.stringify({last_inbound_at:new Date(Date.now()-25*3600000).toISOString()})]);
+assert.equal((await db.query('select * from strike_claim_delivery($1,$2)',[owner,user])).rows.length,0);
+await db.exec(fs.readFileSync(process.cwd()+'/src/database/migrations/20261008042647_whatsapp_template_delivery.sql','utf8'));
+for (const preferences of [
+  {last_inbound_at:new Date(Date.now()-25*3600000).toISOString()},
+  {},
+  {last_inbound_at:'invalid'},
+  {last_inbound_at:new Date().toISOString()},
+]) {
+  await db.query('update user_settings set notification_preferences=$1',[JSON.stringify(preferences)]);
+  assert.equal((await db.query('select * from strike_claim_delivery($1,$2)',[owner,other])).rows.length,0,'Tenant scope remains enforced');
+  assert.equal((await db.query('select * from strike_claim_delivery($1,$2)',[owner,user])).rows.length,1,'Window must not block template delivery');
+  assert.equal((await db.query('select * from strike_claim_delivery($1,$2)',[other,user])).rows.length,0,'Claimed delivery cannot be claimed twice');
+  await db.query("update delivery_outbox set status='pending',lease_owner=null,lease_expires_at=null");
+}
+for (const preferences of [{pipeline:{send_whatsapp:false}}, {notify_on_important:false}, {disable_processing:true}]) {
+  await db.query('update user_settings set notification_preferences=$1',[JSON.stringify(preferences)]);
+  assert.equal((await db.query('select * from strike_claim_delivery($1,$2)',[owner,user])).rows.length,0,'Paused delivery stays paused');
+}
+await db.query("update user_settings set notification_preferences='{}'");
+assert.equal((await db.query("select has_function_privilege('authenticated','strike_claim_delivery(uuid,uuid)','execute') as allowed")).rows[0].allowed,false);
 const out=(await db.query('select * from strike_claim_delivery($1,$2)',[owner,user])).rows[0];assert.ok(out);
 await db.query('select strike_delivery_receipt($1,$2,now(),null)',['wa-1','delivered']);
 await db.query('select strike_accept_delivery($1,$2,$3)',[out.id,owner,'wa-1']);assert.equal((await db.query('select status from delivery_outbox')).rows[0].status,'delivered');

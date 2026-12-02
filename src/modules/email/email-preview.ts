@@ -1,49 +1,16 @@
-import {
-  convertHtmlToCleanText,
-  decodeHtmlEntities,
-} from "@/common/types/domain";
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Strike V2 — Clean Email Preview Formatter for WhatsApp
+ *
+ * Uses the portable src/shared/email-sanitizer.ts to guarantee zero invisible
+ * Unicode spacers, zero tracking URL walls, zero image placeholders, and at
+ * most one blank line (\n\n) between paragraphs.
+ * ═══════════════════════════════════════════════════════════════════════════ */
 
-function shorten(text: string, limit: number) {
-  if (text.length <= limit) return text;
-  const slice = text.slice(0, limit - 1);
-  const sentence = Math.max(
-    slice.lastIndexOf(". "),
-    slice.lastIndexOf("! "),
-    slice.lastIndexOf("? "),
-  );
-  return (
-    slice
-      .slice(
-        0,
-        sentence > limit / 2
-          ? sentence + 1
-          : Math.max(slice.lastIndexOf(" "), limit - 30),
-      )
-      .trimEnd() + "…"
-  );
-}
-/**
- * Strips inline image markers, base64 data URIs, markdown images, and redundant whitespace.
- */
-function sanitizeEmailBodyText(raw: string): string {
-  let cleaned = raw;
-  // Strip markdown images: ![alt](url)
-  cleaned = cleaned.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
-  // Strip plain text image placeholders common in email clients: [image: ...], [cid: ...]
-  cleaned = cleaned.replace(/\[image:\s*[^\]]*\]/gi, "");
-  cleaned = cleaned.replace(/\[cid:\s*[^\]]*\]/gi, "");
-  // Strip inline base64 data URIs if any leaked
-  cleaned = cleaned.replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+/gi, "");
-  // Remove standalone image URLs (e.g. tracking pixels or direct links to jpg/png/gif)
-  cleaned = cleaned.replace(/^\s*https?:\/\/\S+\.(?:png|jpe?g|gif|webp|svg|ico)(\?\S*)?\s*$/gim, "");
-  // Normalize whitespace
-  cleaned = cleaned
-    .replace(/\r/g, "")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return cleaned;
-}
+import {
+  extract_readable_email_body,
+  sanitize_plain_text,
+  shorten_clean_text,
+} from "@/shared/email-sanitizer";
 
 export function formatEmailPreview(message: {
   sender?: { raw?: string };
@@ -53,47 +20,42 @@ export function formatEmailPreview(message: {
   snippet?: string;
   has_attachments?: boolean;
   provider_message_id: string;
-}) {
-  let rawBody = "";
-  // Check if plain text exists
-  if (message.body_text && message.body_text.trim().length > 0) {
-    const text = message.body_text.trim();
-    // If the plain text payload contains HTML tags, convert it to clean text
-    rawBody = /<\/?[a-z][\s\S]*>/i.test(text)
-      ? convertHtmlToCleanText(text)
-      : decodeHtmlEntities(text);
-  } else if (message.body_html && message.body_html.trim().length > 0) {
-    // If only HTML exists, strip quoted blockquotes and convert to clean text
-    const htmlWithoutQuotes = message.body_html.replace(
-      /<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi,
-      "",
-    );
-    rawBody = convertHtmlToCleanText(htmlWithoutQuotes);
-  } else {
-    rawBody = decodeHtmlEntities(message.snippet || "");
-  }
-
-  // Cut off quoted email threads (e.g. "On ... wrote:" or "Original Message")
-  let body = rawBody.split(/\n(?:On .{1,200}wrote:|[- ]*Original Message[- ]*|>)/i)[0];
-  body = sanitizeEmailBodyText(body);
+}): string {
+  const cleanBody = extract_readable_email_body({
+    body_text: message.body_text,
+    body_html: message.body_html,
+    snippet: message.snippet,
+    strip_markdown: true,
+  });
 
   const oneLine = (text: string, limit: number) =>
-    shorten(
-      decodeHtmlEntities(text)
-        .replace(/[\r\n*_`~]+/g, " ")
-        .trim(),
+    shorten_clean_text(
+      sanitize_plain_text(text, { strip_markdown: true }).replace(/\n+/g, " ").trim(),
       limit,
     );
 
-  return [
+  const senderLine = oneLine(message.sender?.raw || "Unknown sender", 120);
+  const subjectLine = oneLine(message.subject || "(No subject)", 180);
+  const bodyBlock =
+    shorten_clean_text(cleanBody, 2400) || "No readable text. Open the email in Gmail.";
+
+  const sections: string[] = [
     "*New email*",
-    `From: ${oneLine(message.sender?.raw || "Unknown sender", 160)}`,
-    `Subject: ${oneLine(message.subject || "(No subject)", 220)}`,
+    `From: ${senderLine}`,
+    `Subject: ${subjectLine}`,
     "",
-    shorten(body, 3200) || "No readable text. Open the email in Gmail.",
-    message.has_attachments ? "\nAttachments are available in Gmail." : "",
-    `\nOpen in Gmail: https://mail.google.com/mail/u/0/#all/${encodeURIComponent(message.provider_message_id)}`,
-  ]
-    .filter((line) => line !== "")
-    .join("\n");
+    bodyBlock,
+  ];
+
+  if (message.has_attachments) {
+    sections.push("", "Attachments are available in Gmail.");
+  }
+
+  sections.push(
+    "",
+    `Open in Gmail: https://mail.google.com/mail/u/0/#all/${encodeURIComponent(message.provider_message_id)}`,
+  );
+
+  // Guarantee at most one consecutive blank line across the entire WhatsApp message
+  return sections.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }

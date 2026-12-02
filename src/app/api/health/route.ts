@@ -25,8 +25,9 @@ export async function GET() {
     services: {
       database: { status: "error" },
       aiEngine: {
+        // Keep reported model name aligned with candidateModels in ai.client.ts
         provider: env.GEMINI_API_KEY
-          ? "google-gemini (gemini-1.5-flash)"
+          ? "google-gemini (gemini-3.8-flash)"
           : env.OPENAI_API_KEY
           ? "openai (gpt-4o-mini)"
           : "heuristic-fallback",

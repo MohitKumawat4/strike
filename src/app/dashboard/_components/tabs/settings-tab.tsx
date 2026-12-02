@@ -464,7 +464,7 @@ export function SettingsTab({
           <div className="profile-avatar-large">{initials}</div>
           <div className="profile-info">
             <h3>{email}</h3>
-            <p className="muted-text">Signed in via Supabase Auth</p>
+            <p className="muted-text">Signed in securely</p>
           </div>
         </div>
       </div>
@@ -636,7 +636,7 @@ export function SettingsTab({
           }}
         >
           Personalize the AI classifier to your exact workflow. These rules are
-          injected directly into Gemini & OpenAI triage prompts.
+          used automatically to prioritize your most important emails.
         </p>
 
         {/* 1. Custom Prompt Guidance */}

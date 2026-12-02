@@ -71,6 +71,24 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
       };
     }
 
+    // V2 Deduplication Guard: skip preparing outbox if this email was already sent to WhatsApp
+    const { data: existingDelivery } = await db
+      .from("delivery_outbox")
+      .select("id")
+      .eq("user_id", message.user_id)
+      .eq("message_id", message.id)
+      .in("status", ["accepted", "delivered", "sent"])
+      .limit(1)
+      .maybeSingle();
+
+    if (existingDelivery) {
+      return {
+        success: true,
+        messageStatus: "DELIVERED",
+        metadata: { reason: "already_delivered" },
+      };
+    }
+
     // Fetch the persisted summary and AI triage from the database
     const { data: summary, error: summaryErr } = await db
       .from("summaries")

@@ -1,27 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import {
   X,
   Mail,
   Sparkles,
   CheckCircle2,
-  AlertTriangle,
-  Clock,
   User,
   Calendar,
   FileText,
-  Code,
-  Tag,
   ArrowUpRight,
 } from "lucide-react";
 
 import type { ConnectedAccount, EmailMessage } from "./dashboard-shell";
 import {
-  decodeHtmlEntities,
-  convertHtmlToCleanText,
-  cleanSummaryText,
-} from "@/common/types/domain";
+  decode_html_entities,
+  extract_readable_email_body,
+} from "@/shared/email-sanitizer";
+import { get_category_label } from "@/shared/labels";
 
 type MessageDetailDrawerProps = {
   message: EmailMessage | null;
@@ -34,8 +30,6 @@ export function MessageDetailDrawer({
   accounts,
   onClose,
 }: MessageDetailDrawerProps) {
-  const [viewMode, setViewMode] = useState<"formatted" | "raw">("formatted");
-
   // Close on Escape key press
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -48,34 +42,28 @@ export function MessageDetailDrawer({
   }, [onClose]);
 
   const cleanSubject = useMemo(() => {
-    return decodeHtmlEntities(message?.subject) || "(No Subject)";
+    return decode_html_entities(message?.subject) || "(No Subject)";
   }, [message?.subject]);
 
   const cleanSender = useMemo(() => {
-    return decodeHtmlEntities(message?.sender?.raw) || "Unknown Sender";
+    return decode_html_entities(message?.sender?.raw) || "Unknown Sender";
   }, [message?.sender?.raw]);
 
   const cleanExecutiveSummary = useMemo(() => {
-    return cleanSummaryText(message?.summary?.summary_text);
+    return decode_html_entities(message?.summary?.summary_text)
+      .replace(/^(Executive\s+summary|Summary|Brief):\s*/i, "")
+      .trim();
   }, [message?.summary?.summary_text]);
 
   const cleanFormattedBody = useMemo(() => {
     if (!message) return "(No content available)";
-    const rawBody = message.body_text || message.snippet || "";
-    if (!rawBody.trim()) return "(No content available)";
-
-    // If body contains HTML markup, convert it to clean human-readable text
-    if (
-      rawBody.includes("<html") ||
-      rawBody.includes("<!DOCTYPE") ||
-      rawBody.includes("<style") ||
-      rawBody.includes("<table") ||
-      /<[a-z][\s\S]*>/i.test(rawBody)
-    ) {
-      return convertHtmlToCleanText(rawBody);
-    }
-
-    return decodeHtmlEntities(rawBody);
+    return (
+      extract_readable_email_body({
+        body_text: message.body_text,
+        body_html: message.body_html,
+        snippet: message.snippet,
+      }) || "(No content available)"
+    );
   }, [message]);
 
   if (!message) return null;
@@ -113,7 +101,7 @@ export function MessageDetailDrawer({
         {/* Drawer Header */}
         <div className="drawer-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px" }}>
           <div className="drawer-header-left" style={{ flex: 1, minWidth: 0 }}>
-            <span className="drawer-eyebrow">MESSAGE INTELLIGENCE</span>
+            <span className="drawer-eyebrow">EMAIL DETAILS</span>
             <h2>{cleanSubject}</h2>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
@@ -185,12 +173,12 @@ export function MessageDetailDrawer({
             )}
           </div>
 
-          {/* AI Intelligence Card */}
+          {/* Smart Summary & Priority Card */}
           <div className="drawer-ai-card">
             <div className="drawer-card-header">
               <div className="drawer-card-title">
                 <Sparkles size={16} className="sparkle-icon" />
-                <h3>AI Triage & Classification</h3>
+                <h3>Priority &amp; Type</h3>
               </div>
               <span
                 className={`status-badge ${
@@ -203,7 +191,7 @@ export function MessageDetailDrawer({
                     : "badge-processing"
                 }`}
               >
-                {category}
+                {get_category_label(category)}
               </span>
             </div>
 
@@ -211,7 +199,7 @@ export function MessageDetailDrawer({
             {importanceScore !== null && (
               <div className="drawer-gauge-row">
                 <div className="gauge-label-group">
-                  <span>Importance Score</span>
+                  <span>Priority Level</span>
                   <strong>{importanceScore}%</strong>
                 </div>
                 <div className="drawer-gauge-track">
@@ -229,23 +217,23 @@ export function MessageDetailDrawer({
               </div>
             )}
 
-            {/* AI Reasoning */}
+            {/* Plain-English Reason */}
             {message.ai_reason && (
               <div className="drawer-reason-box">
                 <p>
-                  <strong>Why:</strong> {message.ai_reason}
+                  <strong>Why:</strong> {decode_html_entities(message.ai_reason)}
                 </p>
               </div>
             )}
           </div>
 
-          {/* AI Executive Summary Card */}
+          {/* Smart Summary Card */}
           {message.summary && (
             <div className="drawer-summary-card">
               <div className="drawer-card-header">
                 <div className="drawer-card-title">
                   <FileText size={16} />
-                  <h3>Executive Summary</h3>
+                  <h3>Smart Summary</h3>
                 </div>
               </div>
               <p className="drawer-summary-text">{cleanExecutiveSummary}</p>
@@ -254,15 +242,15 @@ export function MessageDetailDrawer({
               {Array.isArray(message.summary.extracted_items) &&
                 message.summary.extracted_items.length > 0 && (
                   <div className="drawer-actions-list">
-                    <h4>Action Items</h4>
+                    <h4>Things To Do</h4>
                     <ul>
                       {message.summary.extracted_items.map((item, idx) => (
                         <li key={idx} className="drawer-action-item">
                           <CheckCircle2 size={15} className="action-check-icon" />
                           <div className="action-item-content">
-                            <strong>{decodeHtmlEntities(item.action)}</strong>
+                            <strong>{decode_html_entities(item.action)}</strong>
                             {item.deadline && item.deadline !== "None" && (
-                              <small>Due: {decodeHtmlEntities(item.deadline)}</small>
+                              <small>Due: {decode_html_entities(item.deadline)}</small>
                             )}
                           </div>
                         </li>
@@ -273,50 +261,18 @@ export function MessageDetailDrawer({
             </div>
           )}
 
-          {/* Email Body Content */}
+          {/* Clean Email Message Body (Zero raw JSON / developer views) */}
           <div className="drawer-content-section">
-            <div className="drawer-content-tabs">
-              <button
-                className={`drawer-tab-btn ${viewMode === "formatted" ? "active" : ""}`}
-                onClick={() => setViewMode("formatted")}
-                type="button"
-              >
-                <FileText size={14} />
-                <span>Clean View</span>
-              </button>
-              <button
-                className={`drawer-tab-btn ${viewMode === "raw" ? "active" : ""}`}
-                onClick={() => setViewMode("raw")}
-                type="button"
-              >
-                <Code size={14} />
-                <span>Snippet / Raw</span>
-              </button>
+            <div className="drawer-card-header" style={{ marginBottom: 10 }}>
+              <div className="drawer-card-title">
+                <FileText size={15} />
+                <h3>Message</h3>
+              </div>
             </div>
-
             <div className="drawer-email-body">
-              {viewMode === "formatted" ? (
-                <div className="email-body-text" style={{ whiteSpace: "pre-line", wordBreak: "break-word" }}>
-                  {cleanFormattedBody}
-                </div>
-              ) : (
-                <pre className="email-body-raw">
-                  {JSON.stringify(
-                    {
-                      subject: cleanSubject,
-                      sender: cleanSender,
-                      snippet: decodeHtmlEntities(message.snippet),
-                      received_at: message.received_at,
-                      processing_status: message.processing_status,
-                      ai_category: message.ai_category,
-                      ai_importance: message.ai_importance,
-                      ai_reason: decodeHtmlEntities(message.ai_reason),
-                    },
-                    null,
-                    2
-                  )}
-                </pre>
-              )}
+              <div className="email-body-text" style={{ whiteSpace: "pre-line", wordBreak: "break-word" }}>
+                {cleanFormattedBody}
+              </div>
             </div>
           </div>
         </div>

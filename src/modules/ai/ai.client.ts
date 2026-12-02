@@ -162,8 +162,8 @@ export async function generateStructuredAiJson<T>(
     await acquireConcurrencySlot();
 
     try {
-      // Single primary model with one fallback — avoids 4x request multiplication
-      const candidateModels = ["gemini-2.0-flash", "gemini-1.5-flash"];
+      // Single primary model with one fallback — updated from retired gemini-2.0-flash / gemini-1.5-flash
+      const candidateModels = ["gemini-3.8-flash", "gemini-3.5-flash"];
 
       for (const modelName of candidateModels) {
         try {

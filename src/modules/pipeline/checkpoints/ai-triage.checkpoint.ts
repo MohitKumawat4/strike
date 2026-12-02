@@ -42,9 +42,20 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
    */
   async execute(
     context: PipelineContext,
-    _db: SupabaseClient,
+    db: SupabaseClient,
   ): Promise<CheckpointExecutionResult> {
     const { message, settings } = context;
+
+    // Enforce 7-day free trial / AI credit limit before calling AI
+    const { check_ai_quota, consume_ai_credit } = await import("@/modules/billing/credits.service");
+    const quota = await check_ai_quota(db, message.user_id);
+    if (!quota.allowed) {
+      return {
+        success: true,
+        messageStatus: context.status,
+        metadata: { reason: quota.reason || "credits_exhausted" },
+      };
+    }
 
     // Dynamic import to avoid loading AI module at startup
     const { triageEmailWithAi } = await import("@/modules/ai/triage");
@@ -57,6 +68,9 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
       bodyText: message.body_text,
       userCustomRules: settings?.custom_priority_rules,
     });
+
+    // Deduct 1 AI credit for the single-pass triage + summary
+    await consume_ai_credit(db, message.user_id, message.id, "Smart Summary");
 
     // Build the AI result payload
     const ai = {

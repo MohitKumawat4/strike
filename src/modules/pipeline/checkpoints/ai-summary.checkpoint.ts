@@ -29,6 +29,10 @@ export class AiSummaryCheckpoint implements IPipelineCheckpoint {
   canExecute(context: PipelineContext): boolean {
     if (!context.controls.use_ai) return false;
 
+    // Skip AI summarization for historical emails older than 24 hours (matches AiTriageCheckpoint)
+    const emailAge = Date.now() - Date.parse(context.message.received_at);
+    if (emailAge > 86_400_000) return false;
+
     // If triage already produced a summary, skip the separate summarization step
     if (context.aiSummaryResult || context.status === "SUMMARY_READY") return false;
 
@@ -41,9 +45,20 @@ export class AiSummaryCheckpoint implements IPipelineCheckpoint {
    */
   async execute(
     context: PipelineContext,
-    _db: SupabaseClient,
+    db: SupabaseClient,
   ): Promise<CheckpointExecutionResult> {
     const { message } = context;
+
+    // Enforce 7-day free trial / AI credit limit before calling AI
+    const { check_ai_quota, consume_ai_credit } = await import("@/modules/billing/credits.service");
+    const quota = await check_ai_quota(db, message.user_id);
+    if (!quota.allowed) {
+      return {
+        success: true,
+        messageStatus: context.status,
+        metadata: { reason: quota.reason || "credits_exhausted" },
+      };
+    }
 
     // Dynamic import to avoid loading AI module at startup
     const { summarizeEmailWithAi } = await import("@/modules/ai/summary");
@@ -55,6 +70,8 @@ export class AiSummaryCheckpoint implements IPipelineCheckpoint {
       snippet: message.snippet,
       bodyText: message.body_text,
     });
+
+    await consume_ai_credit(db, message.user_id, message.id, "Smart Summary");
 
     return {
       success: true,

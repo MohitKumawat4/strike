@@ -15,8 +15,8 @@ const load = Module._load;
 Module._load = function(request, ...args) {
   if (request === '@/database/supabase/server') return { createSupabaseAdminClient: () => routeDb, createSupabaseServerClient: async () => ({ ...routeDb, auth: { getUser: async () => ({ data: { user: signedIn ? { id: 'user-1' } : null }, error: null }) } }) };
   if (request === '@/common/logging/layer-logger') return { logLayerError: async () => {} };
-  if (request === '@/modules/ai/prompts/triage') return { triageEmailWithAi: async () => { aiCalls++; return { result: { category: 'important', importance: .9, confidence: .9, reason: 'Test', summary_text: 'AI summary', extracted_items: [] }, model: 'test', promptVersion: 'test' }; } };
-  if (request === '@/modules/ai/prompts/summary') return { summarizeEmailWithAi: async () => { aiCalls++; return { result: { summary_text: 'AI summary', extracted_items: [] }, model: 'test', promptVersion: 'test' }; } };
+  if (request === '@/modules/ai/prompts/triage' || request === '@/modules/ai/triage') return { triageEmailWithAi: async () => { aiCalls++; return { result: { category: 'important', importance: .9, confidence: .9, reason: 'Test', summary_text: 'AI summary', extracted_items: [] }, model: 'test', promptVersion: 'test' }; } };
+  if (request === '@/modules/ai/prompts/summary' || request === '@/modules/ai/summary') return { summarizeEmailWithAi: async () => { aiCalls++; return { result: { summary_text: 'AI summary', extracted_items: [] }, model: 'test', promptVersion: 'test' }; } };
   if (request === '@/modules/whatsapp') return { sendStrikeEmailAlert: async (args) => { sends.push(args); } };
   if (request === '@/modules/whatsapp/templates') return { sendGreetings24hTemplate: async () => {} };
   if (request === '@/common/crypto/encryption') return { decryptToken: () => 'mock' };
@@ -32,7 +32,7 @@ function database(prefs = {}, message = {}) {
     const q = {
       or() { return q; }, throwOnError() { return q; }, select() { return q; }, eq(k,v) { if(k === 'email_messages.user_id') { filters.push(r => rows.email_messages.some(m => m.id === r.message_id && m.user_id === v)); return q; } if(k === "notification_preferences" && typeof v === "string") v=JSON.parse(v); filters.push(r => JSON.stringify(r[k]) === JSON.stringify(v)); return q; },
       neq(k,v) { filters.push(r => r[k] !== v); return q; }, in(k,v) { filters.push(r => v.includes(r[k])); return q; },
-      gte(k,v) { filters.push(r => r[k] >= v); return q; }, order() { return q; }, limit() { return q; },
+      gte(k,v) { filters.push(r => r[k] >= v); return q; }, lt(k,v) { filters.push(r => r[k] < v); return q; }, order() { return q; }, limit() { return q; },
       maybeSingle() { onlyOne = true; return q; }, single() { onlyOne = true; return q; },
       update(v) { action='update'; values=v; return q; }, upsert(v, opts) { action='upsert'; values=v; conflict=opts; return q; }, insert(v) { action='insert'; values=v; return q; },
       then(done, fail) { return Promise.resolve().then(() => {
@@ -52,22 +52,25 @@ function database(prefs = {}, message = {}) {
 (async () => {
  const controls=require('../common/pipeline-controls.ts');
  const {saveUserSettings}=require('../database/user-settings.ts');
- const stages=require('../modules/processing/stages/index.ts');
+ // Use the unified checkpoint pipeline orchestrator (replaces legacy modules/processing/stages/index.ts)
+ const {runPipeline}=require('../modules/pipeline/pipeline-orchestrator.ts');
  const db=database({pipeline:{...controls.DEFAULT_PIPELINE,use_ai:false,send_whatsapp:false}});
  const before=JSON.stringify(db.rows.email_messages);
- assert.equal((await stages.executeTriageStage(db,db.rows.email_messages[0])).nextStage,'delivery');
- assert.equal((await stages.executeDeliveryStage(db,db.rows.email_messages[0])).metadata.reason,'disabled');
+ const disabledRun=await runPipeline(db,db.rows.email_messages[0],db.rows.user_settings[0]);
+ assert.equal(disabledRun.delivery,undefined,'Disabled delivery must not prepare outbox payload');
  assert.equal(aiCalls,0);assert.equal(sends.length,0);
- assert.equal(JSON.stringify(db.rows.email_messages),before,'Stage handlers cannot mutate preceding outputs');
+ assert.equal(JSON.stringify(db.rows.email_messages),before,'Pipeline checkpoints cannot mutate source email_messages directly');
  const active=database({pipeline:controls.DEFAULT_PIPELINE});
- const triage=await stages.executeTriageStage(active,active.rows.email_messages[0]);
- assert.equal(triage.ai.category,'important');assert.equal(triage.nextStage,'delivery');assert.equal(active.rows.ai_results.length,0,'Outputs await transactional completion');
- const historical=database({}, {received_at:'2020-01-01T00:00:00Z'});
- assert.equal((await stages.executeTriageStage(historical,historical.rows.email_messages[0])).metadata.reason,'historical_ai_not_run');assert.equal(aiCalls,1);
+ const activeRun=await runPipeline(active,active.rows.email_messages[0],active.rows.user_settings[0]);
+ assert.equal(activeRun.ai.category,'important');assert.equal(active.rows.ai_results.length,0,'Outputs await transactional completion');
+ const historical=database({pipeline:controls.DEFAULT_PIPELINE}, {received_at:'2020-01-01T00:00:00Z'});
+ await runPipeline(historical,historical.rows.email_messages[0],historical.rows.user_settings[0]);
+ assert.equal(aiCalls,1,'Historical emails must bypass AI calls');
  const notificationOff=database({pipeline:controls.DEFAULT_PIPELINE,notify_on_important:false});
- assert.equal((await stages.executeDeliveryStage(notificationOff,notificationOff.rows.email_messages[0])).metadata.reason,'disabled');
+ const notifOffRun=await runPipeline(notificationOff,notificationOff.rows.email_messages[0],notificationOff.rows.user_settings[0]);
+ assert.equal(notifOffRun.delivery,undefined,'notify_on_important=false must skip delivery');
  const ready=database({pipeline:{...controls.DEFAULT_PIPELINE,use_ai:false}});
- const delivery=await stages.executeDeliveryStage(ready,ready.rows.email_messages[0]);
+ const delivery=await runPipeline(ready,ready.rows.email_messages[0],ready.rows.user_settings[0]);
  assert.equal(delivery.messageStatus,'DELIVERY_PENDING');assert.ok(delivery.delivery.payload.rawPreviewText);assert.equal(sends.length,0,'Delivery stage only prepares outbox');
  const prefs=database({pipeline:{...controls.DEFAULT_PIPELINE,send_whatsapp:false},window_status:'OPEN'});
  assert.equal((await saveUserSettings(prefs,{user_id:'user-1',notification_preferences:{pipeline:controls.DEFAULT_PIPELINE}})).error,null);
@@ -90,6 +93,42 @@ function database(prefs = {}, message = {}) {
  assert.equal(isCronAuthorized(new Request('http://localhost')),false);process.env.CRON_SECRET='test-secret';
  assert.equal(isCronAuthorized(new Request('http://localhost',{headers:{authorization:'Bearer test-secret'}})),true);
  if(savedSecret)process.env.CRON_SECRET=savedSecret;else delete process.env.CRON_SECRET;
+ const savedAud=process.env.GOOGLE_PUBSUB_AUDIENCE, savedEmail=process.env.GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL;
+ process.env.GOOGLE_PUBSUB_AUDIENCE='https://example.com/api/webhooks/gmail'; process.env.GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL='pubsub@example.iam.gserviceaccount.com';
  assert.equal(await verifyPubSubRequest(new Request('http://localhost')),false);
- console.log('Application regression tests passed: settings HTTP serialization, resume cutoff, stage isolation, bypass reasons, outbox preparation, historical AI bypass, Gmail classification, fail-closed authentication.');
+ if(savedAud)process.env.GOOGLE_PUBSUB_AUDIENCE=savedAud;else delete process.env.GOOGLE_PUBSUB_AUDIENCE;
+ if(savedEmail)process.env.GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL=savedEmail;else delete process.env.GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL;
+ // V2 Phase 1 assertions: shared email sanitizer, 7-day trial credit math, and safe redirect guard
+ const {sanitize_plain_text}=require('../shared/email-sanitizer.ts');
+ const dirty="Hello\n\u034f \n\u200b\n\n\n\n\n\nWorld\n-----\n[image: logo.png]\nhttps://example.com/qemail/tc?al_imp=very_long_tracking_token_12345678901234567890\nWorld\nUnsubscribe";
+ const cleaned=sanitize_plain_text(dirty,{strip_markdown:true});
+ assert.equal(cleaned,'Hello\n\nWorld','Sanitizer must strip invisible chars, tracking URLs, dividers, duplicates, and collapse blank lines');
+ const {calculate_usage_snapshot,DEFAULT_FREE_TRIAL_CONFIG}=require('../shared/credits.ts');
+ const usage=calculate_usage_snapshot({status:'active',expires_at:new Date(Date.now()+3*86400000).toISOString(),ai_credits_allocated:DEFAULT_FREE_TRIAL_CONFIG.ai_credit_limit,ai_credits_used:30,whatsapp_alerts_allocated:DEFAULT_FREE_TRIAL_CONFIG.whatsapp_alert_limit,whatsapp_alerts_used:20});
+ assert.equal(usage.ai_credits_remaining,120);assert.equal(usage.whatsapp_alerts_remaining,80);assert.equal(usage.can_use_ai,true);assert.equal(usage.days_remaining,3);
+ const {sanitize_redirect_path}=require('../common/security/admin-session.ts');
+ assert.equal(sanitize_redirect_path('//evil.com'),'/dashboard');
+ assert.equal(sanitize_redirect_path('/dashboard/error-logs'),'/dashboard');
+ assert.equal(sanitize_redirect_path('/dashboard/emails'),'/dashboard/emails');
+ // V2 Phase 2 assertions: clean WhatsApp preview formatting + deduplication guard
+ const {formatEmailPreview}=require('../modules/email/email-preview.ts');
+ const preview=formatEmailPreview({
+   sender:{raw:'LinkedIn <noreply@linkedin.com>'},
+   subject:'Weekly *update*',
+   body_text:'Line one\n\u034f \n\u200b\n\n\n\n\nLine two\n-----\n[image: banner]\nhttps://www.linkedin.com/comm/feed/?lipi=urn%3Ali%3Apage%3Aemail_long_tracking_token_1234567890',
+   provider_message_id:'msg-123'
+ });
+ assert.ok(!preview.includes('\n\n\n'),'Preview must never contain 3+ consecutive newlines');
+ assert.ok(!preview.includes('\u034f') && !preview.includes('lipi='),'Preview must strip invisible spacers and tracking URLs');
+ const alreadySentDb=database({pipeline:{...controls.DEFAULT_PIPELINE,use_ai:false}});
+ alreadySentDb.rows.delivery_outbox=[{id:'out-1',user_id:'user-1',message_id:'message-1',status:'delivered'}];
+ const dedupedRun=await runPipeline(alreadySentDb,alreadySentDb.rows.email_messages[0],alreadySentDb.rows.user_settings[0]);
+ assert.equal(dedupedRun.delivery,undefined,'Already-delivered email must never be queued for WhatsApp again');
+ // V2 Phase 3 assertions: 7-day trial credit exhaustion blocks AI cleanly without crashing
+ const exhaustedDb=database({pipeline:controls.DEFAULT_PIPELINE});
+ exhaustedDb.rows.user_subscriptions=[{id:'sub-1',user_id:'user-1',plan_code:'free_trial_7d',status:'active',starts_at:new Date().toISOString(),expires_at:new Date(Date.now()+5*86400000).toISOString(),ai_credits_allocated:150,ai_credits_used:150,whatsapp_alerts_allocated:100,whatsapp_alerts_used:10}];
+ const callsBeforeExhausted=aiCalls;
+ await runPipeline(exhaustedDb,exhaustedDb.rows.email_messages[0],exhaustedDb.rows.user_settings[0]);
+ assert.equal(aiCalls,callsBeforeExhausted,'Zero remaining AI credits must block AI calls cleanly');
+ console.log('Application regression tests passed: settings HTTP serialization, resume cutoff, stage isolation, bypass reasons, outbox preparation, historical AI bypass, Gmail classification, fail-closed authentication, V2 sanitizer/credits/redirects/dedupe/quota.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

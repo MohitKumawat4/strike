@@ -7,7 +7,7 @@ import { DashboardShell } from "./_components/dashboard-shell";
 const first = <T,>(value: T | T[] | null | undefined): T | undefined => Array.isArray(value) ? value[0] : value ?? undefined;
 /** Shared read model: UI routes never fetch Gmail, and related rows match the displayed emails. */
 export default async function DashboardView({ initialTab }: {
-    initialTab?: "error_logs";
+    initialTab?: "overview" | "messages" | "notifications" | "accounts" | "settings";
 }) {
     if (!isSupabaseConfigured())
         return <DashboardSetup />;

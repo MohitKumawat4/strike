@@ -41,18 +41,14 @@ import {
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
 import { MessageDetailDrawer } from "./message-detail-drawer";
 import { ConfirmModal } from "./confirm-modal";
-import { isFeatureEnabled, type DashboardFeatureId } from "@/modules/dashboard/feature-registry";
+import { TopNoticeStrip } from "@/app/_components/top-notice-strip";
 
-/* Tab components */
-import { OverviewTab } from "./tabs/overview-tab";
-import { WhatsAppPreviewTab } from "./whatsapp-preview-tab";
-import { MessagesTab } from "./tabs/messages-tab";
+/* Single-purpose V2 Client Dashboard tabs (no duplication, no dev-only tabs) */
+import { HomeStatusTab } from "./tabs/home-status-tab";
+import { EmailsBrowserTab } from "./tabs/emails-browser-tab";
+import { NotificationsTab } from "./tabs/notifications-tab";
 import { AccountsTab } from "./tabs/accounts-tab";
-import { ProcessingTab } from "./tabs/processing-tab";
-import { AnalyticsTab } from "./tabs/analytics-tab";
-import { TemplatesTab } from "./tabs/templates-tab";
 import { SettingsTab } from "./tabs/settings-tab";
-import { ErrorLogsTab } from "./tabs/error-logs-tab";
 
 const dashboardFont = localFont({ src: "../../_fonts/geist-latin.woff2", display: "swap", variable: "--font-dashboard" });
 
@@ -127,29 +123,17 @@ export type UserSettings = {
   disable_processing?: boolean;
 };
 
-/* Tab key type for the sidebar navigation */
-type TabKey = "overview" | "messages" | "accounts" | "processing" | "analytics" | "templates" | "settings" | "error_logs" | "whatsapp_preview" | "pipeline_controls";
+/* Single-purpose V2 Client Dashboard tabs */
+type TabKey = "overview" | "messages" | "notifications" | "accounts" | "settings";
 
-/* Sidebar navigation definition — used on desktop sidebar and mobile hamburger drawer */
-const ALL_NAV_ITEMS: { key: TabKey; label: string; icon: typeof Inbox; count?: boolean }[] = [
-  { key: "overview", label: "Overview", icon: LayoutDashboard },
-  { key: "messages", label: "Messages", icon: Inbox, count: true },
-  { key: "accounts", label: "Accounts", icon: Mail },
-  { key: "processing", label: "Processing", icon: ShieldCheck },
-  { key: "analytics", label: "Analytics", icon: BarChart2 },
-  { key: "whatsapp_preview", label: "WhatsApp Stream", icon: MessageCircle },
-  { key: "templates", label: "Templates", icon: FileText },
-  { key: "error_logs", label: "Error Logs", icon: ShieldAlert },
-  { key: "settings", label: "Settings", icon: Settings2 },
+/* Clean, non-overlapping sidebar navigation (Error Logs & Templates removed from client UI) */
+const NAV_ITEMS: { key: TabKey; label: string; icon: typeof Inbox; count?: boolean }[] = [
+  { key: "overview", label: "Home", icon: LayoutDashboard },
+  { key: "messages", label: "Emails", icon: Inbox, count: true },
+  { key: "notifications", label: "App Inbox", icon: Bell },
+  { key: "accounts", label: "Mailboxes", icon: Mail },
+  { key: "settings", label: "Controls & Account", icon: Settings2 },
 ];
-
-const NAV_ITEMS = ALL_NAV_ITEMS.filter((item) => {
-  // If the nav item is registered as a toggleable feature, check its status
-  if (["overview", "processing", "error_logs", "pipeline_controls", "whatsapp_preview"].includes(item.key)) {
-    return isFeatureEnabled(item.key as DashboardFeatureId);
-  }
-  return true;
-});
 
 /* ——————————————————————————————————————————————
  * Global Search Modal / Command Palette Component
@@ -218,19 +202,18 @@ const NAVIGATION_TABS_LIST: Array<{
   subtitle: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { key: "overview", title: "Overview Dashboard", subtitle: "Command center metrics & processing health", icon: LayoutDashboard },
-  { key: "messages", title: "Messages & Buckets", subtitle: "Inbox intelligence, time windows & category filters", icon: Inbox },
-  { key: "accounts", title: "Connected Mailboxes", subtitle: "Manage Gmail OAuth connections & sync status", icon: Mail },
-  { key: "processing", title: "Live AI Activity & Pipeline", subtitle: "Real-time email triage stream & system health", icon: ShieldCheck },
-  { key: "analytics", title: "Analytics & Performance", subtitle: "Email volume breakdown & AI classification trends", icon: BarChart2 },
-  { key: "templates", title: "WhatsApp Templates", subtitle: "Manage outbound notification & briefing templates", icon: FileText },
-  { key: "settings", title: "Settings & AI Priority Rules", subtitle: "Custom triage rules, VIP senders & WhatsApp setup", icon: Settings2 },
+  { key: "overview", title: "Home", subtitle: "7-day trial status, Smart Summary credits & WhatsApp balance", icon: LayoutDashboard },
+  { key: "messages", title: "Your Emails", subtitle: "Browse, search & filter synced emails from any date", icon: Inbox },
+  { key: "notifications", title: "App Inbox", subtitle: "Updates, maintenance notices & plan reminders from Strike", icon: Bell },
+  { key: "accounts", title: "Connected Mailboxes", subtitle: "Add, sync, or disconnect your Gmail accounts", icon: Mail },
+  { key: "settings", title: "Controls & Account", subtitle: "WhatsApp setup, Smart Summary switches & VIP senders", icon: Settings2 },
 ];
 
 const STATIC_PAGES_LIST = [
-  { url: "/privacy", title: "Privacy Policy", subtitle: "Data protection and Google user data privacy", icon: Compass },
-  { url: "/terms", title: "Terms of Service", subtitle: "Strike service terms and acceptable use", icon: Compass },
-  { url: "/", title: "Strike Home Landing", subtitle: "Public home and features showcase", icon: Compass },
+  { url: "/pricing", title: "Plans & Pricing", subtitle: "7-Day Free Trial and upcoming plans", icon: Compass },
+  { url: "/privacy", title: "Privacy Policy", subtitle: "How your data is protected", icon: Compass },
+  { url: "/terms", title: "Terms of Service", subtitle: "Strike service terms", icon: Compass },
+  { url: "/", title: "Strike Home", subtitle: "Public home page", icon: Compass },
 ];
 
 function GlobalSearchModal({
@@ -687,9 +670,9 @@ export function DashboardShell({
   const searchParams = useSearchParams();
   const { resolvedTheme, setTheme } = useTheme();
 
-  /* Active sidebar tab — defaults to initialTab */
+  /* Active sidebar tab — defaults to Home (overview) */
   const [activeTab, setActiveTab] = useState<TabKey>(initialTab);
-  const [period, setPeriod] = useState("Last 7 days");
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [is_sign_out_modal_open, set_is_sign_out_modal_open] = useState(false);
   const [banner, setBanner] = useState<{ type: "error" | "success"; text: string } | null>(null);
@@ -862,11 +845,6 @@ export function DashboardShell({
     window.location.href = "/api/auth/google";
   }
 
-  // Time period filter handler
-  function handlePeriodChange() {
-    setPeriod((prev) => (prev === "Last 7 days" ? "This month" : "Last 7 days"));
-  }
-
   /* Derive user initials for avatar display */
   const initials = useMemo(() => {
     if (!email) return "ST";
@@ -891,39 +869,47 @@ export function DashboardShell({
     setIsMobileNavOpen(false);
   }
 
-  /* Render the active tab content */
-  function renderTabContent() {
-    // Phase 4: "Comment this feature" standard
-    if (["overview", "processing", "error_logs"].includes(activeTab)) {
-      if (!isFeatureEnabled(activeTab as DashboardFeatureId)) {
-        return (
-          <div style={{ padding: "40px", textAlign: "center", color: "var(--muted)" }}>
-            <h2>Feature Disabled</h2>
-            <p>This module has been disabled in the feature registry.</p>
-          </div>
-        );
-      }
-    }
+  // Load unread App Inbox count for badge display
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/v1/notifications")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { unread_count?: number } | null) => {
+        if (active && typeof data?.unread_count === "number") {
+          setUnreadNotifications(data.unread_count);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
+  /* Render the active single-purpose tab content */
+  function renderTabContent() {
     switch (activeTab) {
       case "overview":
         return (
-          <OverviewTab
-            counts={counts}
+          <HomeStatusTab
+            email={email}
             accounts={accounts}
-            importantCount={importantCount}
-            messages={messages}
-            onConnectGmail={handleConnectGmail}
-            onNavigateToTab={handleTabSelect}
-            onPeriodChange={handlePeriodChange}
-            period={period}
             receivedCount={receivedCount}
-            onSelectMessage={setSelectedGlobalMessage}
+            unreadNotifications={unreadNotifications}
             userSettings={currentUserSettings}
+            onNavigate={(tab) => handleTabSelect(tab)}
+            onConnectGmail={handleConnectGmail}
           />
         );
       case "messages":
-        return <MessagesTab accounts={accounts} messages={messages} userSettings={currentUserSettings} onConnectGmail={handleConnectGmail} onManageWhatsApp={() => handleTabSelect("settings")} />;
+        return (
+          <EmailsBrowserTab
+            accounts={accounts}
+            onSelectMessage={setSelectedGlobalMessage}
+            onConnectGmail={handleConnectGmail}
+          />
+        );
+      case "notifications":
+        return <NotificationsTab onUnreadChange={setUnreadNotifications} />;
       case "accounts":
         return (
           <AccountsTab
@@ -932,40 +918,15 @@ export function DashboardShell({
             onConnectGmail={handleConnectGmail}
           />
         );
-      case "processing":
-        return (
-          <ProcessingTab
-            counts={counts}
-            onUpdateUserSettings={(updates) => setCurrentUserSettings((previous) => ({ ...previous, ...updates }))}
-            accounts={accounts}
-            jobs={processingJobs}
-            messages={messages}
-            userSettings={currentUserSettings}
-          />
-        );
-      case "analytics":
-        return (
-          <AnalyticsTab
-            accounts={accounts}
-            jobs={processingJobs}
-            messages={messages}
-          />
-        );
-      case "templates":
-        return <TemplatesTab />;
-      case "error_logs":
-        return <ErrorLogsTab />;
       case "settings":
         return (
           <SettingsTab
-            onOpenProcessing={() => handleTabSelect("processing")}
+            onOpenProcessing={() => handleTabSelect("overview")}
             email={email}
             userSettings={currentUserSettings}
             onUpdateUserSettings={(updates) => setCurrentUserSettings((previous) => ({ ...previous, ...updates }))}
           />
         );
-      case "whatsapp_preview":
-        return <WhatsAppPreviewTab />;
       default:
         return null;
     }
@@ -973,6 +934,7 @@ export function DashboardShell({
 
   return (
     <div className={`dashboard-app ${styles.shell} ${dashboardFont.variable}`}>
+      <TopNoticeStrip />
       {/* =========================================================================
           UNIFIED FULL-WIDTH STICKY TOP NAVBAR (CONNECTED TO STRIKE LOGO)
           ========================================================================= */}
@@ -1022,9 +984,15 @@ export function DashboardShell({
           >
             {resolvedTheme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <button aria-label="Notifications" className="icon-button" type="button">
+          <button
+            aria-label="Open App Inbox"
+            className="icon-button"
+            onClick={() => handleTabSelect("notifications")}
+            title="App Inbox"
+            type="button"
+          >
             <Bell size={18} />
-            <span className="notification-dot" />
+            {unreadNotifications > 0 && <span className="notification-dot" />}
           </button>
           <span className="header-avatar" title={email}>{initials}</span>
         </div>

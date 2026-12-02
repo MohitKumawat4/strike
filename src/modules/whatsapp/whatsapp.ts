@@ -2,6 +2,7 @@ import { getPipelineControls } from "@/common/pipeline-controls";
 import { saveUserSettings } from "@/database/user-settings";
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { decodeHtmlEntities } from '@/modules/email/ingestion/email-content';
+import { sanitize_plain_text, shorten_clean_text } from '@/shared/email-sanitizer';
 import { sendGreetings24hTemplate } from './templates';
 
 /**
@@ -240,10 +241,15 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
   const isUrgent = (params.importance ?? 0) >= 0.8 || params.category?.toUpperCase() === 'URGENT';
   const headerBadge = isUrgent ? '🚨 *[URGENT EMAIL]*' : '⚡ *[IMPORTANT EMAIL]*';
 
-  // Decode HTML entities and strip redundant prefixes
-  const cleanSender = params.sender ? decodeHtmlEntities(params.sender) : undefined;
-  const cleanSubject = decodeHtmlEntities(params.subject || '(No Subject)');
-  let cleanSummary = decodeHtmlEntities(params.summaryText || '');
+  // Sanitize sender, subject, and summary through shared V2 sanitizer (plain typography, no junk chars)
+  const cleanSender = params.sender
+    ? shorten_clean_text(sanitize_plain_text(params.sender, { strip_markdown: true }).replace(/\n+/g, ' '), 120)
+    : undefined;
+  const cleanSubject = shorten_clean_text(
+    sanitize_plain_text(params.subject || '(No Subject)', { strip_markdown: true }).replace(/\n+/g, ' '),
+    180
+  );
+  let cleanSummary = sanitize_plain_text(params.summaryText || '', { strip_markdown: true });
   cleanSummary = cleanSummary.replace(/^(Executive\s+summary|Summary|Brief):\s*/i, '').trim();
 
   // If the 24-hour user messaging window is closed, free-form text messages will fail (Meta Error 131047).
@@ -296,7 +302,10 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
   bodyLines.push('');
   bodyLines.push('🚀 _Strike Email Intelligence_');
 
-  const messageText = params.rawPreviewText ?? bodyLines.join('\n');
+  const messageText = (params.rawPreviewText
+    ? sanitize_plain_text(params.rawPreviewText)
+    : bodyLines.join('\n')
+  ).replace(/\n{3,}/g, '\n\n').trim();
 
   return sendWhatsAppMessage(
     params.recipientPhone,

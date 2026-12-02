@@ -171,63 +171,128 @@ export async function POST(request: NextRequest) {
               await import('@/modules/whatsapp');
             const { runDeliveryOutbox } = await import('@/modules/whatsapp/outbox');
 
-            // Re-open 24-hour messaging window in database and system audit log
+            // 1. Inspect existing 24-hour window state BEFORE refreshing it
+            const existingPrefs = (matchedSetting.notification_preferences as Record<string, unknown>) || {};
+            const existingExpiresAt =
+              typeof existingPrefs.window_expires_at === 'string'
+                ? Date.parse(existingPrefs.window_expires_at)
+                : NaN;
+            const wasWindowAlreadyOpen =
+              existingPrefs.window_status === 'OPEN' &&
+              Number.isFinite(existingExpiresAt) &&
+              Date.now() < existingExpiresAt;
+
+            // 2. Refresh 24-hour messaging window in database and system audit log
             await openWhatsApp24hWindow(supabaseAdmin, userId, fromPhone, inboundText);
 
-            // Detect if this is an activation button tap or greeting re-engagement
-            const isActivationOrBriefing =
-              msg.type === 'text' ||
+            // 3. Only send a catch-up briefing when reopening a CLOSED/EXPIRED window
+            //    or when the user taps an explicit activation button — never on every "Hi"
+            const isExplicitActivationButton =
               buttonPayload === 'ACTIVATE_STREAM' ||
               buttonPayload === 'START_DAY' ||
               buttonPayload === 'VIEW_INBOX' ||
               buttonPayload === 'test_ack';
 
-            if (isActivationOrBriefing) {
+            const shouldSendCatchupBriefing =
+              isExplicitActivationButton || (!wasWindowAlreadyOpen && msg.type === 'text');
+
+            if (shouldSendCatchupBriefing) {
               try {
-                // Fetch emails received in the last 24 hours for this user
+                const { sanitize_plain_text, shorten_clean_text } = await import('@/shared/email-sanitizer');
+
+                // Fetch non-discarded emails from the last 24 hours
                 const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
                 const { data: recentEmails } = await supabaseAdmin
                   .from('email_messages')
-                  .select('id, subject, snippet, received_at, sender')
+                  .select('id, subject, snippet, body_text, received_at, sender, processing_status')
                   .eq('user_id', userId)
+                  .neq('processing_status', 'DISCARDED')
                   .gte('received_at', since)
                   .order('received_at', { ascending: false })
-                  .limit(5);
+                  .limit(15);
+
+                // Cross-check delivery_outbox so already-sent emails are NEVER sent again
+                const candidateIds = (recentEmails || []).map((e) => e.id);
+                let alreadySentIds = new Set<string>();
+                if (candidateIds.length > 0) {
+                  const { data: sentRows } = await supabaseAdmin
+                    .from('delivery_outbox')
+                    .select('message_id')
+                    .eq('user_id', userId)
+                    .in('message_id', candidateIds)
+                    .in('status', ['accepted', 'delivered', 'sent']);
+                  alreadySentIds = new Set((sentRows || []).map((r) => r.message_id));
+                }
+
+                const unsentEmails = (recentEmails || [])
+                  .filter((e) => !alreadySentIds.has(e.id))
+                  .slice(0, 5);
 
                 const lines: string[] = [
-                  '⚡ *Strike Stream Activated!*',
-                  'Your 24-hour live messaging window is now open.',
+                  '⚡ *Strike Updates Active*',
+                  'Your 24-hour WhatsApp window is now open.',
                   '',
                 ];
 
-                if (recentEmails && recentEmails.length > 0) {
-                  lines.push(`📬 *Priority Briefing (${recentEmails.length} message(s) in last 24h):*`);
+                if (unsentEmails.length > 0) {
+                  lines.push(`📬 *Unread Catch-Up (${unsentEmails.length} new email${unsentEmails.length === 1 ? '' : 's'}):*`);
                   lines.push('');
-                  for (const [idx, em] of recentEmails.entries()) {
-                    const senderRaw = typeof em.sender === 'object' && em.sender?.raw ? em.sender.raw : String(em.sender || 'Unknown');
-                    const snippet = em.snippet || '(No preview available)';
-                    lines.push(`*${idx + 1}. ${em.subject || '(No Subject)'}*`);
-                    lines.push(`👤 *From:* ${senderRaw}`);
-                    lines.push(`📝 ${snippet.slice(0, 160)}${snippet.length > 160 ? '...' : ''}`);
+                  for (const [idx, em] of unsentEmails.entries()) {
+                    const senderRaw =
+                      typeof em.sender === 'object' && em.sender?.raw
+                        ? em.sender.raw
+                        : String(em.sender || 'Unknown');
+                    const cleanSender = shorten_clean_text(
+                      sanitize_plain_text(senderRaw, { strip_markdown: true }).replace(/\n+/g, ' '),
+                      80
+                    );
+                    const cleanSubject = shorten_clean_text(
+                      sanitize_plain_text(em.subject || '(No Subject)', { strip_markdown: true }).replace(/\n+/g, ' '),
+                      120
+                    );
+                    const cleanSnippet = shorten_clean_text(
+                      sanitize_plain_text(em.snippet || em.body_text || '', { strip_markdown: true }).replace(/\n+/g, ' '),
+                      150
+                    ) || 'Open in Gmail to read.';
+
+                    lines.push(`*${idx + 1}. ${cleanSubject}*`);
+                    lines.push(`From: ${cleanSender}`);
+                    lines.push(cleanSnippet);
                     lines.push('');
                   }
                 } else {
-                  lines.push('✨ You are all caught up! No urgent emails arrived in the last 24 hours.');
-                  lines.push('Strike will alert you instantly when a new important email arrives.');
+                  lines.push('You are all caught up! We will notify you as soon as a new important email arrives.');
                   lines.push('');
                 }
 
-                lines.push('🚀 _Strike Email Intelligence_');
-
-                // Deliver activation briefing directly in WhatsApp
+                // Deliver clean catch-up briefing in WhatsApp
                 await sendWhatsAppMessage(
                   fromPhone,
                   'text',
-                  { body: lines.join('\n') },
+                  { body: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() },
                   { user_id: userId }
                 );
+
+                // Record each included email in delivery_outbox so it is never sent again
+                if (unsentEmails.length > 0) {
+                  const nowIso = new Date().toISOString();
+                  const destPhone = matchedSetting.whatsapp_destination || fromPhone;
+                  await supabaseAdmin.from('delivery_outbox').upsert(
+                    unsentEmails.map((em) => ({
+                      user_id: userId,
+                      message_id: em.id,
+                      destination: destPhone,
+                      payload: { digest: true, emailMessageId: em.id },
+                      status: 'delivered',
+                      accepted_at: nowIso,
+                      delivered_at: nowIso,
+                      updated_at: nowIso,
+                    })),
+                    { onConflict: 'message_id' }
+                  );
+                }
               } catch (briefingErr) {
-                console.error('Error sending activation briefing via WhatsApp:', briefingErr);
+                console.error('Error sending catch-up briefing via WhatsApp:', briefingErr);
               }
             }
 

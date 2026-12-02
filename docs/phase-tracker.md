@@ -79,4 +79,24 @@
 
 ---
 
-*Last Updated: 2026-09-29 | Current State: ✅ Refactoring Completed — All Systems Operational*
+## Strike V2 — Mainstream Launch & Mobile-Ready Roadmap
+
+**Objective:** Elevate Strike into a mainstream consumer-ready web application (with React Native / Play Store reusability baked in), featuring a generous 7-day Free Trial & AI Credit system, a full Super Admin (`mohitkumawatwork@gmail.com`) and Admin panel with Resend.com 2FA OTP, single-purpose plain-English Client Dashboard with zero dev leaks, unlimited date-based email browsing, custom confirmation modals, Landing + `/pricing` pages, and a reliable, deduplicated WhatsApp delivery engine.
+
+**Reference Specifications:**
+- [AGENTS.md](../AGENTS.md) — Permanent Strike V2 Engineering & Product Rules
+- [architecture-and-mobile-reuse.md](./architecture-and-mobile-reuse.md) — Web + React Native Shared Core & Dual-Auth API
+- [admin-and-rbac-spec.md](./admin-and-rbac-spec.md) — Super Admin / Admin RBAC, Resend 2FA OTP & Admin Modules
+- [product-and-billing-spec.md](./product-and-billing-spec.md) — 7-Day Free Trial, AI Credits, Client Dashboard, Pricing & WhatsApp Overhaul
+
+| Phase | Focus Area | Status |
+| :--- | :--- | :--- |
+| **V2 Phase 0** | Project Rules (`AGENTS.md`) & Master V2 Architecture / Specs | Completed |
+| **V2 Phase 1** | Shared Core (`src/shared/`), V2 Database Schema, RBAC & Route Guards | Completed |
+| **V2 Phase 2** | WhatsApp 24h Window Fix, Strict DB Deduplication & Email Sanitizer | Completed |
+| **V2 Phase 3** | 7-Day Free Trial (150 AI / 100 WA), AI Credit Ledger & Usage Alerts | Completed |
+| **V2 Phase 4** | Client Dashboard V2, Unlimited Date Email Browser, App Inbox, Bulletin Strip & `/pricing` | Completed |
+| **V2 Phase 5** | Super Admin & Admin Panel + Resend.com 2FA OTP + Per-Client Error Logs | Completed |
+| **V2 Phase 6** | E2E Verification, Zero-Dev-Leak Audit, Responsive QA (Mobile → TV) & Mobile Handoff | Completed |
+
+*Last Updated: 2026-11-25 | Current State: Strike V2 Complete (All Phases 0–6 Verified) — Ready for Launch & React Native Mobile Phase*

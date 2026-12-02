@@ -90,7 +90,7 @@ export const WHATSAPP_TEMPLATES = {
   },
 
   /**
-   * 3. High Priority Alert Template (Ready for future expansion)
+   * 3. Out-of-window alert template. Requires Meta approval before delivery.
    */
   URGENT_EMAIL_ALERT: {
     name: 'strike_urgent_alert_v1',
@@ -98,7 +98,7 @@ export const WHATSAPP_TEMPLATES = {
     language: 'en_US',
     description: 'Out-of-window urgent email alert with immediate triage action buttons.',
     headerText: 'Urgent Email Alert',
-    bodyText: 'You received an urgent email from {{1}}: "{{2}}". Summary: {{3}}',
+    bodyText: 'You received an urgent email from {{1}}: "{{2}}". Summary: {{3}}. Open Strike to review the email.',
     footerText: 'Strike Priority Alert',
     buttons: [
       {
