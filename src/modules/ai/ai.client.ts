@@ -139,14 +139,87 @@ async function callGeminiWithBackoff(
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
+ * Anthropic Claude Haiku Client (Primary Provider)
+ * Calls the Anthropic Messages API directly via fetch (no extra SDK dependency),
+ * extracts clean JSON from the response, and returns exact input/output tokens.
+ * ───────────────────────────────────────────────────────────────────────────── */
+const DEFAULT_ANTHROPIC_MODEL = "claude-haiku-4-5-20251001";
+const ANTHROPIC_MAX_RETRIES = 2;
+
+function extract_json_object(rawText: string): string {
+  const trimmed = rawText.trim();
+  // Strip optional ```json ... ``` code fences returned by chat models
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenced?.[1]) return fenced[1].trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start !== -1 && end > start) return trimmed.slice(start, end + 1);
+  return trimmed;
+}
+
+async function call_anthropic_claude<T>(
+  apiKey: string,
+  modelName: string,
+  params: AiGenerateJsonParams,
+): Promise<{ data: T; model: string; inputTokens?: number; outputTokens?: number } | null> {
+  for (let attempt = 0; attempt <= ANTHROPIC_MAX_RETRIES; attempt++) {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: modelName,
+        max_tokens: 1024,
+        temperature: 0.2,
+        system: params.systemPrompt
+          ? `${params.systemPrompt}\n\nIMPORTANT: Return ONLY a valid raw JSON object with no markdown fences or commentary.`
+          : "Return ONLY a valid raw JSON object.",
+        messages: [{ role: "user", content: params.userPrompt }],
+      }),
+      signal: AbortSignal.timeout(25000),
+    });
+
+    if (response.ok) {
+      const json = (await response.json()) as {
+        content?: Array<{ type?: string; text?: string }>;
+        usage?: { input_tokens?: number; output_tokens?: number };
+      };
+      const textBlock = json.content?.find((b) => b.type === "text")?.text;
+      if (!textBlock) return null;
+      const parsed = JSON.parse(extract_json_object(textBlock)) as T;
+      return {
+        data: parsed,
+        model: `anthropic/${modelName}`,
+        inputTokens: json.usage?.input_tokens,
+        outputTokens: json.usage?.output_tokens,
+      };
+    }
+
+    if ((response.status === 429 || response.status === 529) && attempt < ANTHROPIC_MAX_RETRIES) {
+      const delayMs = Math.pow(2, attempt + 1) * 1000 + Math.random() * 800;
+      console.warn(`Anthropic ${response.status} rate limited, retrying in ${Math.round(delayMs)}ms`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      continue;
+    }
+
+    console.warn(`Anthropic API error: ${response.status} ${response.statusText}`);
+    return null;
+  }
+  return null;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
  * Primary Export: generateStructuredAiJson
- * Universal AI client supporting Google Gemini and OpenAI.
+ * Universal AI client supporting Anthropic Claude Haiku (primary),
+ * Google Gemini, and OpenAI.
  * Uses structured JSON mode for guaranteed typed outputs.
  *
  * Safeguards applied:
  *  - Token-bucket rate limiter (15 RPM max)
  *  - Concurrency semaphore (3 concurrent max)
- *  - Single primary model + 1 fallback (not 4-model cascade)
  *  - Explicit 429 backoff with jitter
  * ───────────────────────────────────────────────────────────────────────────── */
 export async function generateStructuredAiJson<T>(
@@ -154,7 +227,23 @@ export async function generateStructuredAiJson<T>(
 ): Promise<{ data: T; model: string; inputTokens?: number; outputTokens?: number }> {
   const env = getServerEnv();
 
-  // 1. Try Gemini API if GEMINI_API_KEY is configured
+  // 1. Primary: Anthropic Claude Haiku (when ANTHROPIC_API_KEY is configured)
+  if (env.ANTHROPIC_API_KEY) {
+    await acquireConcurrencySlot();
+    try {
+      const modelName = env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
+      const claudeResult = await call_anthropic_claude<T>(env.ANTHROPIC_API_KEY, modelName, params);
+      if (claudeResult) {
+        return claudeResult;
+      }
+    } catch (anthropicErr) {
+      console.warn("Anthropic Claude API call failed:", anthropicErr);
+    } finally {
+      releaseConcurrencySlot();
+    }
+  }
+
+  // 2. Fallback: Google Gemini API if GEMINI_API_KEY is configured
   if (env.GEMINI_API_KEY) {
     // Rate limit: wait for an available token before proceeding
     await acquireRateLimitToken();
@@ -259,6 +348,6 @@ export async function generateStructuredAiJson<T>(
     }
   }
 
-  throw new Error("No configured AI provider succeeded. Ensure GEMINI_API_KEY or OPENAI_API_KEY is valid.");
+  throw new Error("No configured AI provider succeeded. Ensure ANTHROPIC_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY is valid.");
 }
 /* ══════ The AI Client ends here ══════ */

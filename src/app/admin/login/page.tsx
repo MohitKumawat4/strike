@@ -1,12 +1,13 @@
 /* ═══════════════════════════════════════════════════════════════════════════
  * Strike V2 — Admin & Super Admin Login with Resend.com 2FA OTP (/admin/login)
+ * Styled to match Strike's Deep Forest & Electric Lime brand identity.
  * ═══════════════════════════════════════════════════════════════════════════ */
 "use client";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, KeyRound, Lock, Mail, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, KeyRound, Lock, Mail, ShieldCheck } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
 
 export default function AdminLoginPage() {
@@ -38,7 +39,6 @@ export default function AdminLoginPage() {
         return;
       }
 
-      // Request 6-digit 2FA OTP via Resend.com
       const res = await fetch("/api/admin/auth/request-otp", { method: "POST" });
       const data = (await res.json()) as { challenge_id?: string; message?: string; error?: string };
 
@@ -81,62 +81,65 @@ export default function AdminLoginPage() {
   }
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        background: "#f4f4f5",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-      }}
-    >
-      <div
-        style={{
-          width: "100%",
-          maxWidth: 420,
-          background: "#ffffff",
-          border: "1px solid #e4e4e7",
-          borderRadius: 16,
-          padding: 28,
-          boxShadow: "0 12px 32px rgba(0,0,0,0.06)",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-          <div
+    <div className="auth-page">
+      <div className="auth-card" style={{ maxWidth: 440, padding: "36px 34px" }}>
+        <div className="auth-header-brand" style={{ justifyContent: "space-between", marginBottom: 18 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className="auth-mark" aria-hidden="true">
+              <svg width="16" height="19" viewBox="0 0 28 32" fill="none">
+                <path d="M15 1H26L17.5 12H27L9 31L12 19H1L15 1Z" fill="currentColor" />
+              </svg>
+            </div>
+            <span className="auth-brand-name">
+              strike<span className="auth-brand-dot">.</span>
+            </span>
+          </div>
+          <span
             style={{
-              width: 40,
-              height: 40,
-              borderRadius: 10,
-              background: "#000000",
-              color: "#ffffff",
-              display: "flex",
+              display: "inline-flex",
               alignItems: "center",
-              justifyContent: "center",
+              gap: 5,
+              padding: "4px 10px",
+              borderRadius: 999,
+              background: "#eef3e3",
+              border: "1px solid #d5e2bf",
+              color: "#3e532b",
+              fontSize: "0.72rem",
+              fontWeight: 700,
+              letterSpacing: "0.04em",
+              textTransform: "uppercase",
             }}
           >
-            <ShieldCheck size={20} />
-          </div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: "1.18rem", fontWeight: 800, color: "#111" }}>
-              Strike Admin Console
-            </h1>
-            <p style={{ margin: 0, fontSize: "0.82rem", color: "#666" }}>
-              Two-factor email verification required
-            </p>
-          </div>
+            <ShieldCheck size={13} />
+            Admin 2FA
+          </span>
+        </div>
+
+        <div style={{ marginBottom: 22 }}>
+          <p className="auth-eyebrow" style={{ margin: "0 0 6px", letterSpacing: "0.1em", textTransform: "uppercase" }}>
+            Restricted Access
+          </p>
+          <h1 style={{ margin: "0 0 6px", fontSize: "1.45rem", fontWeight: 750, color: "#1e2821", letterSpacing: "-0.03em" }}>
+            {step === "credentials" ? "Admin Command Center" : "Verify Security Code"}
+          </h1>
+          <p style={{ margin: 0, fontSize: "0.86rem", color: "#5f6a56", lineHeight: 1.5 }}>
+            {step === "credentials"
+              ? "Sign in with your administrator credentials. A 6-digit email verification code is required."
+              : "Enter the 6-digit verification code to unlock your 12-hour elevated admin session."}
+          </p>
         </div>
 
         {error && (
           <div
             style={{
-              padding: "10px 12px",
+              padding: "11px 13px",
               borderRadius: 10,
               background: "#fef2f2",
               border: "1px solid #fecaca",
-              color: "#b91c1c",
-              fontSize: "0.84rem",
-              marginBottom: 14,
+              color: "#991b1b",
+              fontSize: "0.83rem",
+              lineHeight: 1.45,
+              marginBottom: 16,
             }}
           >
             {error}
@@ -146,13 +149,14 @@ export default function AdminLoginPage() {
         {info && (
           <div
             style={{
-              padding: "10px 12px",
+              padding: "11px 13px",
               borderRadius: 10,
-              background: "#f0fdf4",
-              border: "1px solid #bbf7d0",
-              color: "#166534",
-              fontSize: "0.84rem",
-              marginBottom: 14,
+              background: "#f1f7e8",
+              border: "1px solid #cde0b1",
+              color: "#2d431e",
+              fontSize: "0.83rem",
+              lineHeight: 1.45,
+              marginBottom: 16,
             }}
           >
             {info}
@@ -160,33 +164,51 @@ export default function AdminLoginPage() {
         )}
 
         {step === "credentials" ? (
-          <form onSubmit={handleCredentialsSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.84rem", fontWeight: 600, color: "#111" }}>
+          <form onSubmit={handleCredentialsSubmit} style={{ display: "flex", flexDirection: "column", gap: 15 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem", fontWeight: 600, color: "#1e2821" }}>
               <span>Admin Email</span>
               <div style={{ position: "relative" }}>
-                <Mail size={15} style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", color: "#666" }} />
+                <Mail size={15} style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#66715c" }} />
                 <input
                   type="email"
                   required
+                  autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="mohitkumawatwork@gmail.com"
-                  style={{ width: "100%", padding: "10px 12px 10px 34px", borderRadius: 10, border: "1px solid #d4d4d8", fontSize: "0.9rem" }}
+                  placeholder="Enter your admin email"
+                  style={{
+                    width: "100%",
+                    padding: "11px 12px 11px 36px",
+                    borderRadius: 10,
+                    border: "1px solid #d7ded0",
+                    background: "#fafbf7",
+                    color: "#1e2821",
+                    fontSize: "0.9rem",
+                  }}
                 />
               </div>
             </label>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.84rem", fontWeight: 600, color: "#111" }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem", fontWeight: 600, color: "#1e2821" }}>
               <span>Password</span>
               <div style={{ position: "relative" }}>
-                <Lock size={15} style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", color: "#666" }} />
+                <Lock size={15} style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#66715c" }} />
                 <input
                   type="password"
                   required
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"
-                  style={{ width: "100%", padding: "10px 12px 10px 34px", borderRadius: 10, border: "1px solid #d4d4d8", fontSize: "0.9rem" }}
+                  style={{
+                    width: "100%",
+                    padding: "11px 12px 11px 36px",
+                    borderRadius: 10,
+                    border: "1px solid #d7ded0",
+                    background: "#fafbf7",
+                    color: "#1e2821",
+                    fontSize: "0.9rem",
+                  }}
                 />
               </div>
             </label>
@@ -195,46 +217,50 @@ export default function AdminLoginPage() {
               type="submit"
               disabled={loading}
               style={{
-                marginTop: 4,
-                background: "#000000",
-                color: "#ffffff",
-                border: "none",
+                marginTop: 6,
+                background: "#1e2821",
+                color: "#d6f58a",
+                border: "1px solid #1e2821",
                 borderRadius: 10,
-                padding: "11px 16px",
+                padding: "12px 16px",
                 fontWeight: 700,
                 fontSize: "0.9rem",
                 cursor: loading ? "not-allowed" : "pointer",
+                opacity: loading ? 0.75 : 1,
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
                 gap: 8,
               }}
             >
-              <span>{loading ? "Checking credentials…" : "Continue to Email OTP"}</span>
+              <span>{loading ? "Verifying credentials…" : "Continue to Email OTP"}</span>
               <ArrowRight size={16} />
             </button>
           </form>
         ) : (
-          <form onSubmit={handleOtpSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.84rem", fontWeight: 600, color: "#111" }}>
+          <form onSubmit={handleOtpSubmit} style={{ display: "flex", flexDirection: "column", gap: 15 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem", fontWeight: 600, color: "#1e2821" }}>
               <span>6-Digit Verification Code</span>
               <div style={{ position: "relative" }}>
-                <KeyRound size={15} style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", color: "#666" }} />
+                <KeyRound size={15} style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#66715c" }} />
                 <input
                   type="text"
                   inputMode="numeric"
                   maxLength={6}
                   required
+                  autoFocus
                   value={otp}
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  placeholder="123456"
+                  placeholder="000000"
                   style={{
                     width: "100%",
-                    padding: "11px 12px 11px 36px",
+                    padding: "12px 12px 12px 38px",
                     borderRadius: 10,
-                    border: "1px solid #d4d4d8",
-                    fontSize: "1.1rem",
-                    letterSpacing: "0.25em",
+                    border: "1px solid #8eb057",
+                    background: "#fafbf7",
+                    color: "#1e2821",
+                    fontSize: "1.2rem",
+                    letterSpacing: "0.32em",
                     fontWeight: 700,
                   }}
                 />
@@ -245,17 +271,18 @@ export default function AdminLoginPage() {
               type="submit"
               disabled={loading || otp.length !== 6}
               style={{
-                background: "#000000",
-                color: "#ffffff",
+                background: "#1e2821",
+                color: "#d6f58a",
                 border: "none",
                 borderRadius: 10,
-                padding: "11px 16px",
+                padding: "12px 16px",
                 fontWeight: 700,
                 fontSize: "0.9rem",
-                cursor: loading ? "not-allowed" : "pointer",
+                cursor: loading || otp.length !== 6 ? "not-allowed" : "pointer",
+                opacity: loading || otp.length !== 6 ? 0.6 : 1,
               }}
             >
-              {loading ? "Verifying…" : "Verify & Enter Admin Console"}
+              {loading ? "Verifying code…" : "Verify & Enter Admin Console"}
             </button>
 
             <button
@@ -268,19 +295,24 @@ export default function AdminLoginPage() {
               style={{
                 background: "transparent",
                 border: "none",
-                color: "#555",
+                color: "#5f6a56",
                 fontSize: "0.82rem",
                 cursor: "pointer",
-                textDecoration: "underline",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                fontWeight: 600,
               }}
             >
+              <ArrowLeft size={14} />
               Back to email &amp; password
             </button>
           </form>
         )}
 
-        <div style={{ marginTop: 20, textAlign: "center", fontSize: "0.8rem", color: "#666" }}>
-          <Link href="/" style={{ color: "#111", textDecoration: "none", fontWeight: 600 }}>
+        <div style={{ marginTop: 22, paddingTop: 16, borderTop: "1px solid #e7ece0", textAlign: "center", fontSize: "0.8rem", color: "#66715c" }}>
+          <Link href="/" style={{ color: "#1e2821", textDecoration: "none", fontWeight: 600 }}>
             ← Return to Strike
           </Link>
         </div>

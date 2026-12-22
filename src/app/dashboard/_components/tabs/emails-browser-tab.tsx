@@ -1,16 +1,37 @@
 /* ═══════════════════════════════════════════════════════════════════════════
- * Strike V2 — Unlimited Date-Range Email Browser
+ * Strike V2 — Unlimited Date-Range Email Browser (Master-Detail Split View)
  *
- * The single, dedicated place to browse, search, filter, and read emails.
- * Uses server-side cursor + date-range pagination via /api/v1/emails with
- * NO 100-message cap, plain everyday English, and zero developer leaks.
+ * The single, dedicated place to browse, search, filter, and read emails:
+ *  - Fixed Strike CSS tokens (zero broken var(--bg) references)
+ *  - Unlimited date presets + custom calendar + mailbox + type + WhatsApp + To-Do filters
+ *  - Desktop Master-Detail Split View (42% list / 58% clean live reader),
+ *    falling back cleanly to slide-over drawer on mobile/tablet
+ *  - 1-click "Mark Sender VIP" & "Ignore Sender" right inside the reader
  * ═══════════════════════════════════════════════════════════════════════════ */
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Calendar, ChevronDown, Inbox, Mail, MessageCircle, Search, Sparkles } from "lucide-react";
-import type { ConnectedAccount, EmailMessage } from "../dashboard-shell";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowUpRight,
+  Ban,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  FileText,
+  Inbox,
+  Mail,
+  MessageCircle,
+  Search,
+  Sparkles,
+  Star,
+  User,
+} from "lucide-react";
+import { createSupabaseBrowserClient } from "@/database/supabase/browser";
+import { saveUserSettings } from "@/database/user-settings";
+import type { ConnectedAccount, EmailMessage, UserSettings } from "../dashboard-shell";
+import { ConfirmModal } from "../confirm-modal";
 import type { ClientEmailItem, PaginatedEmailsResponse } from "@/shared/types";
+import { decode_html_entities } from "@/shared/email-sanitizer";
 import { get_category_label } from "@/shared/labels";
 
 type DatePreset = "all" | "today" | "7d" | "30d" | "custom";
@@ -35,16 +56,27 @@ function toEmailDrawerShape(item: ClientEmailItem): EmailMessage {
   };
 }
 
+function extract_sender_email(senderRaw: string): string {
+  const match = senderRaw.match(/<([^>]+)>/);
+  const candidate = (match?.[1] || senderRaw).trim().toLowerCase();
+  return candidate.includes("@") ? candidate : senderRaw.trim().toLowerCase();
+}
+
 export function EmailsBrowserTab({
   accounts,
-  onSelectMessage,
+  userSettings,
+  onUpdateUserSettings,
+  onSelectMessageMobile,
   onConnectGmail,
 }: {
   accounts: ConnectedAccount[];
-  onSelectMessage: (msg: EmailMessage) => void;
+  userSettings: UserSettings | null;
+  onUpdateUserSettings?: (updates: Partial<UserSettings>) => void;
+  onSelectMessageMobile: (msg: EmailMessage) => void;
   onConnectGmail: () => void;
 }) {
   const [items, setItems] = useState<ClientEmailItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [totalMatching, setTotalMatching] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -56,7 +88,16 @@ export function EmailsBrowserTab({
   const [customTo, setCustomTo] = useState("");
   const [accountId, setAccountId] = useState("");
   const [category, setCategory] = useState("all");
+  const [onlyWhatsApp, setOnlyWhatsApp] = useState(false);
+  const [onlyActionItems, setOnlyActionItems] = useState(false);
   const [searchText, setSearchText] = useState("");
+
+  const [ruleFeedback, setRuleFeedback] = useState<string | null>(null);
+  const [ruleSaving, setRuleSaving] = useState(false);
+  const [pendingRule, setPendingRule] = useState<{
+    kind: "vip" | "ignore";
+    value: string;
+  } | null>(null);
 
   const buildQueryParams = useCallback(
     (cursor?: string | null) => {
@@ -109,42 +150,158 @@ export function EmailsBrowserTab({
   useEffect(() => {
     const timer = setTimeout(() => {
       void fetchEmails(false, null);
-    }, 200);
+    }, 180);
     return () => clearTimeout(timer);
   }, [fetchEmails]);
 
+  const visibleItems = useMemo(() => {
+    return items.filter((item) => {
+      if (onlyWhatsApp && !item.whatsapp_sent) return false;
+      if (onlyActionItems && (!item.action_items || item.action_items.length === 0)) return false;
+      return true;
+    });
+  }, [items, onlyWhatsApp, onlyActionItems]);
+
+  const activeItem = useMemo(() => {
+    if (visibleItems.length === 0) return null;
+    return visibleItems.find((i) => i.id === selectedId) || visibleItems[0];
+  }, [visibleItems, selectedId]);
+
+  const vipSenders = userSettings?.custom_priority_rules?.vipSenders || [];
+  const ignoreKeywords = userSettings?.custom_priority_rules?.ignoreKeywords || [];
+
+  async function applySenderRule() {
+    if (!pendingRule) return;
+    setRuleSaving(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const nextVip =
+        pendingRule.kind === "vip" && !vipSenders.includes(pendingRule.value)
+          ? [...vipSenders, pendingRule.value]
+          : vipSenders;
+      const nextIgnore =
+        pendingRule.kind === "ignore" && !ignoreKeywords.includes(pendingRule.value)
+          ? [...ignoreKeywords, pendingRule.value]
+          : ignoreKeywords;
+
+      const nextRules = {
+        instructions: userSettings?.custom_priority_rules?.instructions || "",
+        vipSenders: nextVip,
+        ignoreKeywords: nextIgnore,
+      };
+
+      const { error } = await saveUserSettings(supabase, {
+        user_id: user.id,
+        custom_priority_rules: nextRules,
+        updated_at: new Date().toISOString(),
+      });
+
+      if (!error) {
+        onUpdateUserSettings?.({ custom_priority_rules: nextRules });
+        setRuleFeedback(
+          pendingRule.kind === "vip"
+            ? `Added "${pendingRule.value}" to your VIP Senders list.`
+            : `Added "${pendingRule.value}" to your Ignored list.`,
+        );
+        setTimeout(() => setRuleFeedback(null), 3500);
+      }
+    } finally {
+      setRuleSaving(false);
+      setPendingRule(null);
+    }
+  }
+
+  function handleSelectRow(item: ClientEmailItem) {
+    setSelectedId(item.id);
+    if (typeof window !== "undefined" && window.innerWidth < 1080) {
+      onSelectMessageMobile(toEmailDrawerShape(item));
+    }
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      {/* Header */}
+      <style>{`
+        .eb-toolbar {
+          display: flex; flex-wrap: wrap; gap: 10px; padding: 14px; border-radius: 14px;
+          border: 1px solid var(--line); background: var(--surface); align-items: center;
+        }
+        .eb-input, .eb-select {
+          padding: 8px 11px; border-radius: 8px; border: 1px solid var(--field-border);
+          background: var(--field); color: var(--ink); font-size: 0.84rem;
+        }
+        .eb-chip {
+          padding: 6px 11px; border-radius: 8px; font-size: 0.78rem; font-weight: 600;
+          border: 1px solid var(--line); background: var(--surface-muted); color: var(--ink); cursor: pointer;
+          display: inline-flex; align-items: center; gap: 5px;
+        }
+        .eb-chip[data-active="true"] {
+          background: var(--brand-plum); color: var(--brand-plum-text); border-color: var(--brand-plum);
+        }
+        .eb-split {
+          display: grid; grid-template-columns: minmax(320px, 42%) minmax(0, 58%); gap: 16px; align-items: start;
+        }
+        .eb-list-pane {
+          display: flex; flex-direction: column; gap: 8px; max-height: calc(100svh - 240px); overflow-y: auto; padding-right: 4px;
+        }
+        .eb-row {
+          text-align: left; width: 100%; padding: 13px 15px; border-radius: 12px;
+          border: 1px solid var(--line); background: var(--surface); cursor: pointer;
+          display: flex; flex-direction: column; gap: 5px; transition: border-color 0.14s ease, background 0.14s ease;
+        }
+        .eb-row:hover { border-color: var(--focus-ring); }
+        .eb-row[data-selected="true"] {
+          border-color: var(--brand-plum); background: var(--priority-surface);
+        }
+        .eb-reader-pane {
+          position: sticky; top: 88px; max-height: calc(100svh - 120px); overflow-y: auto;
+          background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+          padding: 22px; box-shadow: var(--card-shadow); display: flex; flex-direction: column; gap: 16px;
+        }
+        @media (max-width: 1080px) {
+          .eb-split { grid-template-columns: 1fr; }
+          .eb-list-pane { max-height: none; overflow: visible; padding-right: 0; }
+          .eb-reader-pane { display: none; }
+        }
+      `}</style>
+
+      {/* Page Header */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: "1.4rem", fontWeight: 700, color: "var(--ink)" }}>
+          <h1 style={{ margin: 0, fontSize: "1.45rem", fontWeight: 750, letterSpacing: "-0.02em", color: "var(--ink)" }}>
             Your Emails
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: "0.88rem", color: "var(--muted)" }}>
-            Browse all synced emails from any date ({totalMatching.toLocaleString()} total found).
+          <p style={{ margin: "3px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>
+            Browse all synced emails across any date range ({totalMatching.toLocaleString()} found).
           </p>
         </div>
         {accounts.length === 0 && (
-          <button type="button" className="primary-button" onClick={onConnectGmail} style={{ padding: "8px 16px", borderRadius: 8 }}>
+          <button type="button" className="primary-button" onClick={onConnectGmail} style={{ padding: "8px 16px", borderRadius: 9 }}>
             Connect Gmail
           </button>
         )}
       </div>
 
+      {ruleFeedback && (
+        <div
+          style={{
+            padding: "10px 14px",
+            borderRadius: 10,
+            background: "var(--priority-surface)",
+            border: "1px solid var(--priority-line)",
+            color: "var(--ink)",
+            fontSize: "0.84rem",
+            fontWeight: 600,
+          }}
+        >
+          {ruleFeedback}
+        </div>
+      )}
+
       {/* Filter Toolbar */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 10,
-          padding: 14,
-          borderRadius: 12,
-          border: "1px solid var(--line)",
-          background: "var(--surface)",
-          alignItems: "center",
-        }}
-      >
+      <div className="eb-toolbar">
         <div style={{ position: "relative", flex: "1 1 220px", minWidth: 180 }}>
           <Search
             size={15}
@@ -152,18 +309,11 @@ export function EmailsBrowserTab({
           />
           <input
             type="text"
+            className="eb-input"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            placeholder="Search by subject or text…"
-            style={{
-              width: "100%",
-              padding: "8px 12px 8px 32px",
-              borderRadius: 8,
-              border: "1px solid var(--line)",
-              background: "var(--bg)",
-              color: "var(--ink)",
-              fontSize: "0.86rem",
-            }}
+            placeholder="Search subject, sender, or keywords…"
+            style={{ width: "100%", paddingLeft: 32 }}
           />
         </div>
 
@@ -174,59 +324,27 @@ export function EmailsBrowserTab({
             [
               ["all", "All Dates"],
               ["today", "Today"],
-              ["7d", "Last 7 Days"],
-              ["30d", "Last 30 Days"],
-              ["custom", "Custom Dates"],
+              ["7d", "7D"],
+              ["30d", "30D"],
+              ["custom", "Custom"],
             ] as Array<[DatePreset, string]>
           ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setPreset(key)}
-              style={{
-                padding: "6px 10px",
-                borderRadius: 8,
-                fontSize: "0.8rem",
-                fontWeight: preset === key ? 600 : 500,
-                border: "1px solid var(--line)",
-                background: preset === key ? "var(--ink)" : "transparent",
-                color: preset === key ? "var(--bg)" : "var(--ink)",
-                cursor: "pointer",
-              }}
-            >
+            <button key={key} type="button" className="eb-chip" data-active={String(preset === key)} onClick={() => setPreset(key)}>
               {label}
             </button>
           ))}
         </div>
 
         {preset === "custom" && (
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <input
-              type="date"
-              value={customFrom}
-              onChange={(e) => setCustomFrom(e.target.value)}
-              aria-label="From date"
-              style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)", fontSize: "0.82rem" }}
-            />
+          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            <input type="date" className="eb-input" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} aria-label="From date" />
             <span style={{ color: "var(--muted)", fontSize: "0.8rem" }}>to</span>
-            <input
-              type="date"
-              value={customTo}
-              onChange={(e) => setCustomTo(e.target.value)}
-              aria-label="To date"
-              style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)", fontSize: "0.82rem" }}
-            />
+            <input type="date" className="eb-input" value={customTo} onChange={(e) => setCustomTo(e.target.value)} aria-label="To date" />
           </div>
         )}
 
-        {/* Mailbox Filter */}
         {accounts.length > 1 && (
-          <select
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-            aria-label="Filter by mailbox"
-            style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)", fontSize: "0.82rem" }}
-          >
+          <select className="eb-select" value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="Filter by mailbox">
             <option value="">All Mailboxes</option>
             {accounts.map((acc) => (
               <option key={acc.id} value={acc.id}>
@@ -236,141 +354,233 @@ export function EmailsBrowserTab({
           </select>
         )}
 
-        {/* Category Filter */}
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          aria-label="Filter by category"
-          style={{ padding: "7px 10px", borderRadius: 8, border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)", fontSize: "0.82rem" }}
-        >
+        <select className="eb-select" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter by type">
           <option value="all">All Types</option>
           <option value="important">Important</option>
           <option value="normal">Regular</option>
           <option value="promotional">Offers &amp; Promos</option>
         </select>
+
+        <button type="button" className="eb-chip" data-active={String(onlyWhatsApp)} onClick={() => setOnlyWhatsApp((v) => !v)}>
+          <MessageCircle size={12} /> Sent to WhatsApp
+        </button>
+
+        <button type="button" className="eb-chip" data-active={String(onlyActionItems)} onClick={() => setOnlyActionItems((v) => !v)}>
+          <CheckCircle2 size={12} /> Has To-Dos
+        </button>
       </div>
 
-      {/* Email List */}
+      {/* Master-Detail Content */}
       {loading ? (
-        <div style={{ padding: 36, textAlign: "center", color: "var(--muted)" }}>
-          Loading emails…
+        <div style={{ padding: 40, textAlign: "center", color: "var(--muted)", background: "var(--surface)", borderRadius: 14, border: "1px solid var(--line)" }}>
+          Loading your emails…
         </div>
-      ) : items.length === 0 ? (
-        <div
-          style={{
-            padding: 40,
-            borderRadius: 14,
-            border: "1px solid var(--line)",
-            background: "var(--surface)",
-            textAlign: "center",
-          }}
-        >
+      ) : visibleItems.length === 0 ? (
+        <div style={{ padding: 44, borderRadius: 14, border: "1px solid var(--line)", background: "var(--surface)", textAlign: "center" }}>
           <Inbox size={28} style={{ color: "var(--muted)", marginBottom: 10 }} />
           <h3 style={{ margin: "0 0 6px", color: "var(--ink)" }}>No emails match these filters</h3>
-          <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--muted)" }}>
-            Try picking a wider date range or clearing your search text.
+          <p style={{ margin: 0, fontSize: "0.86rem", color: "var(--muted)" }}>
+            Try selecting a wider date range or clearing your search filters.
           </p>
         </div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectMessage(toEmailDrawerShape(item))}
-              style={{
-                textAlign: "left",
-                width: "100%",
-                padding: "14px 16px",
-                borderRadius: 12,
-                border: "1px solid var(--line)",
-                background: "var(--surface)",
-                cursor: "pointer",
-                display: "flex",
-                flexDirection: "column",
-                gap: 6,
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <Mail size={14} style={{ color: "var(--muted)", flexShrink: 0 }} />
-                  <strong style={{ color: "var(--ink)", fontSize: "0.9rem" }}>{item.sender_name}</strong>
-                  {item.mailbox_email && (
-                    <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
-                      ({item.mailbox_email})
+        <div className="eb-split">
+          {/* Left: Scrollable Email List */}
+          <div className="eb-list-pane">
+            {visibleItems.map((item) => {
+              const isSelected = activeItem?.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="eb-row"
+                  data-selected={String(isSelected)}
+                  onClick={() => handleSelectRow(item)}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <strong style={{ color: "var(--ink)", fontSize: "0.86rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {item.sender_name}
+                    </strong>
+                    <span style={{ fontSize: "0.74rem", color: "var(--muted)", whiteSpace: "nowrap" }}>
+                      {new Date(item.received_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                     </span>
+                  </div>
+
+                  <div style={{ fontWeight: 650, color: "var(--ink)", fontSize: "0.9rem", lineHeight: 1.3 }}>
+                    {item.subject}
+                  </div>
+
+                  <div style={{ fontSize: "0.8rem", color: "var(--muted)", lineHeight: 1.4, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                    {item.summary_text || item.preview_text || "Open to read full email."}
+                  </div>
+
+                  <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center", marginTop: 2 }}>
+                    <span style={{ fontSize: "0.7rem", fontWeight: 650, padding: "2px 8px", borderRadius: 999, background: "var(--surface-muted)", color: "var(--ink)" }}>
+                      {get_category_label(item.category)}
+                    </span>
+                    {item.summary_text && (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "0.72rem", color: "var(--brand-plum)", fontWeight: 600 }}>
+                        <Sparkles size={11} /> Summary
+                      </span>
+                    )}
+                    {item.whatsapp_sent && (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "0.72rem", color: "var(--success)", fontWeight: 600 }}>
+                        <MessageCircle size={11} /> WhatsApp
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+
+            {hasMore && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={loadingMore}
+                onClick={() => void fetchEmails(true, nextCursor)}
+                style={{ alignSelf: "center", marginTop: 6, padding: "9px 18px", borderRadius: 9, display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 650, fontSize: "0.82rem" }}
+              >
+                <ChevronDown size={15} />
+                <span>{loadingMore ? "Loading older emails…" : "Load older emails"}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Right: Sticky Desktop Live Reader Pane */}
+          {activeItem && (
+            <article className="eb-reader-pane" aria-label="Selected email details">
+              {/* Subject & Quick Actions */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap", paddingBottom: 14, borderBottom: "1px solid var(--line)" }}>
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <span style={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.08em", color: "var(--eyebrow)", textTransform: "uppercase" }}>
+                    {get_category_label(activeItem.category)}
+                  </span>
+                  <h2 style={{ margin: "4px 0 0", fontSize: "1.18rem", fontWeight: 750, color: "var(--ink)", lineHeight: 1.3 }}>
+                    {decode_html_entities(activeItem.subject)}
+                  </h2>
+                </div>
+                <a
+                  href={
+                    activeItem.provider_message_id
+                      ? `https://mail.google.com/mail/u/0/#all/${activeItem.thread_id || activeItem.provider_message_id}`
+                      : `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(activeItem.subject || "")}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="primary-button"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.8rem", fontWeight: 700, padding: "7px 12px", borderRadius: 8, textDecoration: "none" }}
+                >
+                  <Mail size={13} />
+                  <span>Open in Gmail</span>
+                  <ArrowUpRight size={13} />
+                </a>
+              </div>
+
+              {/* Metadata + 1-Click VIP / Ignore Sender */}
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "12px 14px", borderRadius: 10, background: "var(--surface-muted)" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: "0.8rem" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--ink)", fontWeight: 650 }}>
+                    <User size={13} /> {activeItem.sender_raw}
+                  </span>
+                  <span style={{ color: "var(--muted)" }}>
+                    {new Date(activeItem.received_at).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                    {activeItem.mailbox_email ? ` · via ${activeItem.mailbox_email}` : ""}
+                  </span>
+                </div>
+
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ padding: "5px 10px", borderRadius: 7, fontSize: "0.75rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 5 }}
+                    onClick={() => setPendingRule({ kind: "vip", value: extract_sender_email(activeItem.sender_raw) })}
+                  >
+                    <Star size={12} /> Mark VIP
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ padding: "5px 10px", borderRadius: 7, fontSize: "0.75rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 5 }}
+                    onClick={() => setPendingRule({ kind: "ignore", value: extract_sender_email(activeItem.sender_raw) })}
+                  >
+                    <Ban size={12} /> Ignore Sender
+                  </button>
+                </div>
+              </div>
+
+              {/* Smart Summary & Action Items */}
+              {activeItem.summary_text && (
+                <div style={{ padding: 16, borderRadius: 12, background: "var(--priority-surface)", border: "1px solid var(--priority-line)" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem", fontWeight: 700, color: "var(--brand-plum)", marginBottom: 8 }}>
+                    <Sparkles size={14} /> Smart Summary
+                  </div>
+                  <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--ink)", lineHeight: 1.55 }}>
+                    {activeItem.summary_text}
+                  </p>
+                  {activeItem.action_items.length > 0 && (
+                    <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--priority-line)" }}>
+                      <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "var(--ink)", marginBottom: 6 }}>Things To Do</div>
+                      <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>
+                        {activeItem.action_items.map((act, idx) => (
+                          <li key={idx} style={{ display: "flex", alignItems: "flex-start", gap: 7, fontSize: "0.83rem", color: "var(--ink)" }}>
+                            <CheckCircle2 size={14} style={{ color: "var(--success)", flexShrink: 0, marginTop: 2 }} />
+                            <span>
+                              <strong>{decode_html_entities(act.action)}</strong>
+                              {act.deadline && act.deadline !== "None" && (
+                                <span style={{ color: "var(--muted)" }}> (Due: {decode_html_entities(act.deadline)})</span>
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                 </div>
-                <span style={{ fontSize: "0.78rem", color: "var(--muted)", whiteSpace: "nowrap" }}>
-                  {new Date(item.received_at).toLocaleString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </span>
-              </div>
+              )}
 
-              <div style={{ fontWeight: 600, color: "var(--ink)", fontSize: "0.94rem" }}>
-                {item.subject}
-              </div>
-
-              <div style={{ fontSize: "0.85rem", color: "var(--muted)", lineHeight: 1.45 }}>
-                {item.summary_text || item.preview_text || "Open to read full email."}
-              </div>
-
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 2 }}>
-                <span
+              {/* Clean Sanitized Message Body (Zero raw JSON / developer views) */}
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem", fontWeight: 700, color: "var(--muted)", marginBottom: 8 }}>
+                  <FileText size={14} /> Clean Message
+                </div>
+                <div
                   style={{
-                    fontSize: "0.72rem",
-                    fontWeight: 600,
-                    padding: "2px 8px",
-                    borderRadius: 999,
-                    background: "rgba(128,128,128,0.12)",
+                    padding: 16,
+                    borderRadius: 12,
+                    border: "1px solid var(--line)",
+                    background: "var(--canvas)",
                     color: "var(--ink)",
+                    fontSize: "0.86rem",
+                    lineHeight: 1.65,
+                    whiteSpace: "pre-line",
+                    wordBreak: "break-word",
                   }}
                 >
-                  {get_category_label(item.category)}
-                </span>
-                {item.summary_text && (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "0.74rem", color: "var(--brand-plum)" }}>
-                    <Sparkles size={12} /> Smart Summary
-                  </span>
-                )}
-                {item.whatsapp_sent && (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "0.74rem", color: "#2e7846" }}>
-                    <MessageCircle size={12} /> Sent to WhatsApp
-                  </span>
-                )}
+                  {activeItem.clean_body || activeItem.preview_text || "(No content available)"}
+                </div>
               </div>
-            </button>
-          ))}
-
-          {/* Unlimited Cursor Pagination */}
-          {hasMore && (
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={loadingMore}
-              onClick={() => void fetchEmails(true, nextCursor)}
-              style={{
-                alignSelf: "center",
-                marginTop: 8,
-                padding: "10px 20px",
-                borderRadius: 10,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontWeight: 600,
-              }}
-            >
-              <ChevronDown size={16} />
-              <span>{loadingMore ? "Loading older emails…" : "Load older emails"}</span>
-            </button>
+            </article>
           )}
         </div>
       )}
+
+      {/* Confirmation Modal for 1-Click VIP / Ignore Rule */}
+      <ConfirmModal
+        isOpen={Boolean(pendingRule)}
+        title={pendingRule?.kind === "vip" ? "Mark sender as VIP?" : "Ignore future emails from this sender?"}
+        description={
+          pendingRule?.kind === "vip"
+            ? `Always treat emails from "${pendingRule.value}" as important and send instant WhatsApp alerts?`
+            : `Automatically skip future emails matching "${pendingRule?.value}" so they don't alert you or use your email allowance?`
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Cancel"
+        isDestructive={pendingRule?.kind === "ignore"}
+        isLoading={ruleSaving}
+        onConfirm={() => void applySenderRule()}
+        onClose={() => setPendingRule(null)}
+      />
     </div>
   );
 }

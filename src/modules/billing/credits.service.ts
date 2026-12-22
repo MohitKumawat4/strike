@@ -21,13 +21,16 @@ export interface QuotaCheckResult {
   usage: UsageSnapshot | null;
 }
 
-/** Inserts an App Inbox notification once per title (prevents duplicate warning spam). */
+/**
+ * Inserts an App Inbox notification once per title (prevents duplicate warning spam).
+ * Returns `true` only when a brand-new notification was created (used to gate one-time WhatsApp alerts).
+ */
 async function emit_milestone_notification_once(
   db: SupabaseClient,
   user_id: string,
   title: string,
   body: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const { data: existing } = await db
       .from("user_notifications")
@@ -37,16 +40,50 @@ async function emit_milestone_notification_once(
       .limit(1)
       .maybeSingle();
 
-    if (existing) return;
+    if (existing) return false;
 
-    await db.from("user_notifications").insert({
+    const { error } = await db.from("user_notifications").insert({
       user_id,
       type: "plan",
       title,
       body,
     });
+    return !error;
   } catch {
     // Non-fatal if V2 notifications table is not yet migrated
+    return false;
+  }
+}
+
+/** Sends a single polite WhatsApp notice when a user exhausts their 7-day trial email allowance. */
+async function send_trial_limit_whatsapp_notice(
+  db: SupabaseClient,
+  user_id: string,
+  allocated_limit: number,
+): Promise<void> {
+  try {
+    const { data: settings } = await db
+      .from("user_settings")
+      .select("whatsapp_destination")
+      .eq("user_id", user_id)
+      .maybeSingle();
+
+    const phone = settings?.whatsapp_destination;
+    if (!phone) return;
+
+    const { sendWhatsAppMessage } = await import("@/modules/whatsapp/whatsapp");
+    const body = [
+      `⚡ *Strike Update:* You've reached your *${allocated_limit}-email* free trial limit.`,
+      "",
+      "Your connected Gmail accounts remain safe, and smart summaries & WhatsApp alerts are now paused so there are no surprises.",
+      "",
+      "Monthly subscription plans and instant email top-up packs are coming soon — stay tuned!",
+    ].join("\n");
+
+    await sendWhatsAppMessage(phone, "text", { body }, { user_id });
+  } catch (err) {
+    // Non-fatal: dashboard App Inbox already has the notice
+    console.warn("Trial limit WhatsApp notice skipped:", err);
   }
 }
 
@@ -78,7 +115,7 @@ export async function get_user_subscription(
         db,
         user_id,
         "Your 7-Day Free Trial ends soon",
-        `You have ${usage.days_remaining} day${usage.days_remaining === 1 ? "" : "s"} left in your free trial (${usage.ai_credits_remaining} Smart Summary credits and ${usage.whatsapp_alerts_remaining} WhatsApp alerts remaining).`,
+        `You have ${usage.days_remaining} day${usage.days_remaining === 1 ? "" : "s"} and ${usage.ai_credits_remaining} processed emails remaining in your 7-day free trial.`,
       );
     }
 
@@ -166,18 +203,21 @@ export async function consume_ai_credit(
         : 100;
 
     if (balanceAfter === 0) {
-      await emit_milestone_notification_once(
+      const created = await emit_milestone_notification_once(
         db,
         user_id,
-        "Smart Summary credits used up",
-        "You have used all Smart Summary credits in your 7-Day Free Trial. You can still read all your synced emails cleanly in Strike.",
+        `Free trial email limit reached (${subscription.ai_credits_allocated} / ${subscription.ai_credits_allocated})`,
+        `You've used all ${subscription.ai_credits_allocated} processed emails included in your 7-day free trial. Your connected inboxes remain safe, and smart summaries & WhatsApp alerts are paused until monthly plans and top-up packs launch.`,
       );
+      if (created) {
+        await send_trial_limit_whatsapp_notice(db, user_id, subscription.ai_credits_allocated);
+      }
     } else if (pct >= 80) {
       await emit_milestone_notification_once(
         db,
         user_id,
-        "80% of Smart Summary credits used",
-        `You have ${balanceAfter} Smart Summary credits left in your 7-Day Free Trial.`,
+        `${balanceAfter} trial emails remaining`,
+        `You've used ${nextUsed} of your ${subscription.ai_credits_allocated} free trial emails. Spam and promotional emails are filtered free and never count toward your limit.`,
       );
     }
   } catch {

@@ -3,11 +3,8 @@ import localFont from "next/font/local";
 import { DashboardBrand } from "./_components/dashboard-brand";
 import styles from "./_components/dashboard-shell.module.css";
 import {
-  AlertCircle,
-  BarChart2,
   Bell,
-  FileText,
-  Flame,
+  Blocks,
   Inbox,
   LayoutDashboard,
   LogOut,
@@ -16,6 +13,7 @@ import {
   Search,
   Settings2,
   Sun,
+  User,
 } from "lucide-react";
 
 const dashboardFont = localFont({
@@ -249,9 +247,9 @@ export default function DashboardLoading() {
             <DashboardBrand />
           </div>
           <div className={styles.breadcrumb}>
-            <span>Workspace</span>
+            <span>Strike</span>
             <span>/</span>
-            <strong>Overview</strong>
+            <strong>Home</strong>
           </div>
         </div>
 
@@ -288,51 +286,40 @@ export default function DashboardLoading() {
         <aside className={`dashboard-sidebar ${styles.sidebarSurface}`}>
           <div className={styles.sidebarIntro}>
             <DashboardBrand />
-            <div className={styles.workspaceIdentity}>
-              <span style={{ display: "grid", placeItems: "center", width: "28px", height: "28px", borderRadius: "5px", background: "var(--surface-pill, #e1ebce)", color: "var(--brand-plum, #506b38)", fontSize: "11px", fontWeight: 700 }}>
-                ST
-              </span>
-              <div>
-                <strong>Your workspace</strong>
-                <small>Personal email intelligence</small>
-              </div>
-            </div>
           </div>
 
-          <p className={styles.navLabel}>YOUR DAILY SPACE</p>
+          <p className={styles.navLabel}>WORKSPACE</p>
 
           <nav aria-label="Dashboard navigation" className="sidebar-nav">
             <div className="nav-item active" style={{ cursor: "default" }}>
               <LayoutDashboard size={18} />
-              <span>Overview</span>
+              <span>Home</span>
             </div>
             <div className="nav-item" style={{ cursor: "default" }}>
               <Inbox size={18} />
-              <span>Messages</span>
+              <span>Emails</span>
+            </div>
+            <div className="nav-item" style={{ cursor: "default" }}>
+              <Blocks size={18} />
+              <span>Mini Apps</span>
+              <span className="nav-count">Soon</span>
+            </div>
+          </nav>
+
+          <p className={styles.navLabel} style={{ marginTop: 22 }}>AUTOMATION &amp; ACCOUNT</p>
+
+          <nav aria-label="Account navigation" className="sidebar-nav">
+            <div className="nav-item" style={{ cursor: "default" }}>
+              <Settings2 size={18} />
+              <span>WhatsApp &amp; Rules</span>
             </div>
             <div className="nav-item" style={{ cursor: "default" }}>
               <Mail size={18} />
-              <span>Accounts</span>
+              <span>Mailboxes</span>
             </div>
             <div className="nav-item" style={{ cursor: "default" }}>
-              <Flame size={18} />
-              <span>Processing</span>
-            </div>
-            <div className="nav-item" style={{ cursor: "default" }}>
-              <BarChart2 size={18} />
-              <span>Analytics</span>
-            </div>
-            <div className="nav-item" style={{ cursor: "default" }}>
-              <FileText size={18} />
-              <span>Templates</span>
-            </div>
-            <div className="nav-item" style={{ cursor: "default" }}>
-              <AlertCircle size={18} />
-              <span>Error logs</span>
-            </div>
-            <div className="nav-item" style={{ cursor: "default" }}>
-              <Settings2 size={18} />
-              <span>Settings</span>
+              <User size={18} />
+              <span>Account &amp; Plan</span>
             </div>
           </nav>
 

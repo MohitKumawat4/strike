@@ -1,363 +1,375 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Strike V2 — Account & Plan Tab (Repurposed from overview-tab.tsx)
+ *
+ * Clean, user-only hub for:
+ *  - Profile Name & Email
+ *  - 7-Day Free Trial (150 Processed Emails) + Coming Soon Monthly & Top-Up Packs
+ *  - Appearance (Light / Dark theme)
+ *  - Change Password (guarded by <ConfirmModal />)
+ *  - Sign Out (guarded by <ConfirmModal />)
+ * Zero admin data, zero token prices, zero AI credit system jargon.
+ * ═══════════════════════════════════════════════════════════════════════════ */
 "use client";
 
-import type { DashboardCounts } from "@/common/types/domain";
-import { getPipelineControls } from "@/common/pipeline-controls";
-import { useMemo } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useTheme } from "@/app/theme-provider";
 import {
-  ArrowUpRight,
-  CalendarDays,
   CheckCircle2,
-  ChevronDown,
-  Clock3,
-  Inbox,
-  Mail,
-  Radio,
-  ShieldCheck,
-  Plus,
+  Clock,
+  KeyRound,
+  LogOut,
+  Moon,
+  PlusCircle,
   Sparkles,
-  TriangleAlert,
-  Zap,
+  Sun,
+  User,
 } from "lucide-react";
+import { createSupabaseBrowserClient } from "@/database/supabase/browser";
+import { ConfirmModal } from "../confirm-modal";
+import type { ClientPlanSummary } from "./home-status-tab";
+import { DEFAULT_FREE_TRIAL_CONFIG } from "@/shared/credits";
 
-import type {
-  ConnectedAccount,
-  EmailMessage,
-  UserSettings,
-} from "../dashboard-shell";
-import { InboxWorkspace } from "./inbox-workspace";
-import styles from "./overview-tab.module.css";
+export function AccountPlanTab({
+  email,
+  initialFullName,
+}: {
+  email: string;
+  initialFullName: string;
+}) {
+  const router = useRouter();
+  const { resolvedTheme, setTheme } = useTheme();
 
-type OverviewTabProps = {
-  counts?: DashboardCounts;
-  accounts: ConnectedAccount[];
-  receivedCount: number;
-  importantCount?: number;
-  messages: EmailMessage[];
-  period: string;
-  onPeriodChange: () => void;
-  onConnectGmail: () => void;
-  onNavigateToTab?: (
-    tab:
-      | "overview"
-      | "messages"
-      | "accounts"
-      | "processing"
-      | "analytics"
-      | "templates"
-      | "settings",
-  ) => void;
-  userSettings?: UserSettings | null;
-  onSelectMessage?: (message: EmailMessage) => void;
-};
+  const [fullName, setFullName] = useState(initialFullName);
+  const [savingName, setSavingName] = useState(false);
+  const [plan, setPlan] = useState<ClientPlanSummary | null>(null);
 
-export function OverviewTab({
-  accounts,
-  counts,
-  receivedCount,
-  importantCount = 0,
-  messages,
-  period,
-  onPeriodChange,
-  onConnectGmail,
-  onNavigateToTab,
-  userSettings,
-  onSelectMessage,
-}: OverviewTabProps) {
-  const whatsappEnabled = getPipelineControls({pipeline:userSettings?.pipeline,disable_processing:userSettings?.disable_processing}).send_whatsapp;
-  /* Dynamic metrics driven by real pipeline data */
-  const metrics = useMemo(
-    () => [
-      {
-        label: "Received",
-        value: String(receivedCount),
-        badge: "Inboxes",
-        detail: "Across connected mailboxes",
-        icon: Inbox,
-        tone: "mauve",
-        trend: "Live",
-      },
-      {
-        label: "AI Triaged",
-        value: String(counts?.triaged ?? importantCount),
-        badge: "Priority",
-        detail: "Triaged by AI engine",
-        icon: Sparkles,
-        tone: "rose",
-        trend: "Priority",
-      },
-      {
-        label: "WhatsApp Stream",
-        value: !whatsappEnabled ? "Paused" : userSettings?.whatsapp_destination ? "Enabled" : "Not Linked",
-        badge: userSettings?.whatsapp_destination ? "Meta API" : "Action",
-        detail: userSettings?.whatsapp_destination
-          ? userSettings.whatsapp_destination
-          : "Connect recipient number",
-        icon: Zap,
-        tone: "berry",
-        trend: userSettings?.whatsapp_destination ? "Connected" : "Setup",
-      },
-      {
-        label: "Needs Attention",
-        value: String((counts?.failed ?? 0) + (counts?.delivery_attention ?? 0)),
-        badge: "Stage status",
-        detail: "Failed, retrying or uncertain deliveries",
-        icon: TriangleAlert,
-        tone: "peach",
-        trend: "Healthy",
-      },
-    ],
-    [receivedCount, importantCount, userSettings?.whatsapp_destination, counts, whatsappEnabled],
-  );
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  const [signOutModalOpen, setSignOutModalOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/v1/plan", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { plan?: ClientPlanSummary } | null) => {
+        if (active && data?.plan) setPlan(data.plan);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSaveName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!fullName.trim()) return;
+    setSavingName(true);
+    setFeedback(null);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase.auth.updateUser({
+        data: { full_name: fullName.trim() },
+      });
+      if (error) throw error;
+      setFeedback({ kind: "ok", text: "Updated your display name." });
+      router.refresh();
+    } catch (err) {
+      setFeedback({ kind: "err", text: err instanceof Error ? err.message : "Could not update name." });
+    } finally {
+      setSavingName(false);
+    }
+  }
+
+  function requestPasswordChange(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    if (newPassword.length < 6) {
+      setFeedback({ kind: "err", text: "New password must be at least 6 characters." });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setFeedback({ kind: "err", text: "Passwords do not match." });
+      return;
+    }
+    setPasswordModalOpen(true);
+  }
+
+  async function executePasswordChange() {
+    setChangingPassword(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      setNewPassword("");
+      setConfirmPassword("");
+      setFeedback({ kind: "ok", text: "Your password has been updated." });
+    } catch (err) {
+      setFeedback({ kind: "err", text: err instanceof Error ? err.message : "Could not update password." });
+    } finally {
+      setChangingPassword(false);
+      setPasswordModalOpen(false);
+    }
+  }
+
+  async function executeSignOut() {
+    setSigningOut(true);
+    const supabase = createSupabaseBrowserClient();
+    await supabase.auth.signOut();
+    router.replace("/");
+    router.refresh();
+  }
+
+  const emailsUsed = plan?.emails_used ?? 0;
+  const emailLimit = plan?.email_limit ?? DEFAULT_FREE_TRIAL_CONFIG.ai_credit_limit;
+  const usagePct = plan?.usage_percent ?? 0;
+  const daysLeft = plan?.days_remaining ?? DEFAULT_FREE_TRIAL_CONFIG.duration_days;
 
   return (
-    <div className={styles.overview}>
-      <div className={styles.titleRow}>
-        <div>
-          <p className={styles.eyebrow}>
-            <span className={styles.liveDot} /> YOUR COMMAND CENTER
-          </p>
-          <h1>
-            Dashboard <span>Overview.</span>
-          </h1>
-          <p className={styles.subtitle}>
-            Your inbox intelligence stream across all connected accounts.
-          </p>
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <style>{`
+        .ap-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: start; }
+        .ap-col-7 { grid-column: span 7; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+        .ap-col-5 { grid-column: span 5; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+        .ap-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; box-shadow: var(--card-shadow); display: flex; flex-direction: column; gap: 14px; }
+        .ap-input { width: 100%; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--field-border); background: var(--field); color: var(--ink); font-size: 0.86rem; }
+        @media (max-width: 1024px) {
+          .ap-col-7, .ap-col-5 { grid-column: span 12; }
+        }
+      `}</style>
+
+      <div>
+        <h1 style={{ margin: 0, fontSize: "1.45rem", fontWeight: 750, letterSpacing: "-0.02em", color: "var(--ink)" }}>
+          Account &amp; Plan
+        </h1>
+        <p style={{ margin: "3px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>
+          Manage your profile, 7-day free trial status, appearance, and account security.
+        </p>
+      </div>
+
+      {feedback && (
+        <div
+          style={{
+            padding: "10px 14px",
+            borderRadius: 10,
+            fontSize: "0.84rem",
+            fontWeight: 600,
+            background: feedback.kind === "ok" ? "var(--priority-surface)" : "rgba(194, 84, 74, 0.12)",
+            border: `1px solid ${feedback.kind === "ok" ? "var(--priority-line)" : "rgba(194, 84, 74, 0.35)"}`,
+            color: feedback.kind === "ok" ? "var(--ink)" : "#b83b31",
+          }}
+        >
+          {feedback.text}
         </div>
-        <div className={styles.toolbar}>
-          <button
-            className={styles.periodButton}
-            onClick={onPeriodChange}
-            type="button"
-          >
-            <CalendarDays size={15} />
-            <span>{period}</span>
-            <ChevronDown size={13} />
-          </button>
-          <button
-            className={styles.primaryButton}
-            onClick={onConnectGmail}
-            type="button"
-          >
-            <Plus size={16} />
-            <span>Connect Gmail</span>
-          </button>
+      )}
+
+      <div className="ap-grid">
+        {/* Left: Plan & Upcoming Subscription + Profile */}
+        <div className="ap-col-7">
+          {/* Active 7-Day Free Trial Card */}
+          <section className="ap-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+              <div>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.72rem", fontWeight: 700, padding: "3px 9px", borderRadius: 999, background: "var(--surface-pill)", color: "var(--brand-plum)", textTransform: "uppercase" }}>
+                  <Sparkles size={11} /> Active Plan
+                </span>
+                <h2 style={{ margin: "8px 0 2px", fontSize: "1.15rem", fontWeight: 750, color: "var(--ink)" }}>
+                  {plan?.name || "7-Day Free Trial"}
+                </h2>
+                <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--muted)" }}>
+                  {daysLeft} day{daysLeft === 1 ? "" : "s"} remaining · Spam &amp; promotions filtered free
+                </p>
+              </div>
+              <Link
+                href="/pricing"
+                className="secondary-button"
+                style={{ padding: "7px 12px", borderRadius: 8, fontSize: "0.8rem", fontWeight: 650, textDecoration: "none" }}
+              >
+                View Plans
+              </Link>
+            </div>
+
+            <div style={{ padding: 14, borderRadius: 10, background: "var(--surface-muted)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem", marginBottom: 8 }}>
+                <strong style={{ color: "var(--ink)" }}>{emailsUsed} / {emailLimit} processed emails used</strong>
+                <span style={{ color: "var(--muted)" }}>{Math.max(0, emailLimit - emailsUsed)} left</span>
+              </div>
+              <div style={{ height: 8, borderRadius: 999, background: "var(--line)", overflow: "hidden" }}>
+                <div style={{ width: `${usagePct}%`, height: "100%", borderRadius: 999, background: "var(--brand-plum)" }} />
+              </div>
+            </div>
+
+            {/* Upcoming Monthly & Top-Up Cards (Coming Soon) */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+              <div style={{ padding: 14, borderRadius: 10, border: "1px solid var(--line)", background: "var(--canvas)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 6 }}>
+                  <strong style={{ fontSize: "0.86rem", color: "var(--ink)" }}>Monthly Plan</strong>
+                  <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "2px 7px", borderRadius: 999, background: "var(--surface-muted)", color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 3 }}>
+                    <Clock size={10} /> Coming Soon
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.45 }}>
+                  Monthly subscription with multi-mailbox support. Pricing &amp; email allowance coming soon.
+                </p>
+              </div>
+
+              <div style={{ padding: 14, borderRadius: 10, border: "1px solid var(--line)", background: "var(--canvas)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 6 }}>
+                  <strong style={{ fontSize: "0.86rem", color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <PlusCircle size={14} /> Email Top-Up Packs
+                  </strong>
+                  <span style={{ fontSize: "0.68rem", fontWeight: 700, padding: "2px 7px", borderRadius: 999, background: "var(--surface-muted)", color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 3 }}>
+                    <Clock size={10} /> Coming Soon
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.45 }}>
+                  Add extra processed emails whenever you have a busy month — no rollover lock-in.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Profile Form */}
+          <form className="ap-card" onSubmit={handleSaveName}>
+            <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+              <User size={16} /> Your Profile
+            </h2>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
+              <div>
+                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 650, color: "var(--muted)", marginBottom: 5 }}>
+                  Display Name
+                </label>
+                <input className="ap-input" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Your name" />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 650, color: "var(--muted)", marginBottom: 5 }}>
+                  Account Email
+                </label>
+                <input className="ap-input" value={email} disabled style={{ opacity: 0.7 }} />
+              </div>
+            </div>
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={savingName}
+              style={{ alignSelf: "flex-start", padding: "8px 16px", borderRadius: 9, fontSize: "0.82rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
+              <CheckCircle2 size={14} />
+              <span>{savingName ? "Saving…" : "Save Profile"}</span>
+            </button>
+          </form>
+        </div>
+
+        {/* Right: Appearance + Change Password + Sign Out */}
+        <div className="ap-col-5">
+          <section className="ap-card">
+            <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)" }}>Appearance</h2>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <button
+                type="button"
+                className={resolvedTheme !== "dark" ? "primary-button" : "secondary-button"}
+                onClick={() => setTheme("light")}
+                style={{ padding: "10px 12px", borderRadius: 9, fontSize: "0.82rem", fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7 }}
+              >
+                <Sun size={15} /> Light Mode
+              </button>
+              <button
+                type="button"
+                className={resolvedTheme === "dark" ? "primary-button" : "secondary-button"}
+                onClick={() => setTheme("dark")}
+                style={{ padding: "10px 12px", borderRadius: 9, fontSize: "0.82rem", fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7 }}
+              >
+                <Moon size={15} /> Dark Mode
+              </button>
+            </div>
+          </section>
+
+          <form className="ap-card" onSubmit={requestPasswordChange}>
+            <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+              <KeyRound size={16} /> Change Password
+            </h2>
+            <div>
+              <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 650, color: "var(--muted)", marginBottom: 5 }}>
+                New Password
+              </label>
+              <input
+                type="password"
+                className="ap-input"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="At least 6 characters"
+              />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 650, color: "var(--muted)", marginBottom: 5 }}>
+                Confirm New Password
+              </label>
+              <input
+                type="password"
+                className="ap-input"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter new password"
+              />
+            </div>
+            <button
+              type="submit"
+              className="secondary-button"
+              disabled={!newPassword || !confirmPassword}
+              style={{ alignSelf: "flex-start", padding: "8px 14px", borderRadius: 9, fontSize: "0.82rem", fontWeight: 650 }}
+            >
+              Update Password
+            </button>
+          </form>
+
+          <section className="ap-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <div>
+                <strong style={{ display: "block", fontSize: "0.9rem", color: "var(--ink)" }}>Sign out of Strike</strong>
+                <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Close your session on this device</span>
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setSignOutModalOpen(true)}
+                style={{ padding: "8px 14px", borderRadius: 8, fontSize: "0.82rem", fontWeight: 650, color: "#b83b31", display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <LogOut size={14} /> Sign Out
+              </button>
+            </div>
+          </section>
         </div>
       </div>
 
-      <section aria-label="Email metrics" className={styles.metrics}>
-        {metrics.map((metric, index) => {
-          const Icon = metric.icon;
-          const isTextValue = isNaN(Number(metric.value));
-          return (
-            <article
-              className={`${styles.metric} ${index === 1 ? styles.priorityMetric : ""}`}
-              key={metric.label}
-            >
-              <div className={styles.metricTop}>
-                <span className={styles.metricIcon}>
-                  <Icon size={17} />
-                </span>
-                <span>{metric.label}</span>
-                <span className={styles.metricTrend}>
-                  <i />
-                  {metric.trend}
-                </span>
-              </div>
-              <div className={styles.metricValueRow}>
-                <strong
-                  className={
-                    isTextValue ? styles.textValue : styles.numberValue
-                  }
-                >
-                  {metric.value}
-                </strong>
-                <span className={styles.metricBadge}>{metric.badge}</span>
-              </div>
-              <p className={styles.metricDetail}>{metric.detail}</p>
-            </article>
-          );
-        })}
-      </section>
-
-      <InboxWorkspace
-        messages={messages}
-        accounts={accounts}
-        receivedCount={receivedCount}
-        userSettings={userSettings}
-        onConnectGmail={onConnectGmail}
-        onSelectMessage={onSelectMessage}
-        onViewMessages={
-          onNavigateToTab ? () => onNavigateToTab("messages") : undefined
-        }
-        onManageWhatsApp={
-          onNavigateToTab ? () => onNavigateToTab("settings") : undefined
-        }
+      <ConfirmModal
+        isOpen={passwordModalOpen}
+        title="Update account password?"
+        description="Your Strike login password will be changed immediately."
+        confirmLabel="Update Password"
+        cancelLabel="Cancel"
+        isLoading={changingPassword}
+        onConfirm={() => void executePasswordChange()}
+        onClose={() => setPasswordModalOpen(false)}
       />
 
-      <div className={styles.operationsHeading}>
-        <span className={styles.eyebrow}>BEHIND YOUR BRIEF</span>
-        <span>Connected. Processing. Delivering.</span>
-      </div>
-      <section className={styles.operationsGrid}>
-        <article
-          className={`${styles.panel} ${styles.healthPanel}`}
-          id="health"
-        >
-          <div className={styles.panelHeader}>
-            <div>
-              <p className={styles.eyebrow}>PROCESSING HEALTH</p>
-              <h2>Pipeline Active & Clear</h2>
-            </div>
-            <span className={styles.healthBadge}>
-              <i className={styles.liveDot} />
-              99.9% Uptime
-            </span>
-          </div>
-          <div className={styles.healthVisual}>
-            <div className={styles.healthGrid} aria-hidden="true" />
-            <span className={styles.flowEndpoint}>
-              <Mail size={17} />
-              <span>INBOX</span>
-            </span>
-            <svg
-              viewBox="0 0 500 100"
-              preserveAspectRatio="none"
-              className={styles.flowLines}
-              aria-hidden="true"
-            >
-              <path d="M0 50 C120 50 135 14 250 50 S390 50 500 50" />
-              <path d="M0 50 C120 50 135 86 250 50 S390 50 500 50" />
-              <path d="M0 50 H500" />
-            </svg>
-            <div className={styles.latency}>
-              <Clock3 size={18} />
-              <strong>0 min</strong>
-              <span>AVG. LATENCY</span>
-            </div>
-            <span className={styles.flowEndpoint}>
-              <Radio size={17} />
-              <span>DELIVERY</span>
-            </span>
-          </div>
-          <div className={styles.telemetryGrid}>
-            <div>
-              <span>INGESTION</span>
-              <strong>Instant Webhook</strong>
-              <small>Real-Time Gmail Push</small>
-            </div>
-            <div>
-              <span>AI TRIAGE</span>
-              <strong>Gemini 2.5</strong>
-              <small>&lt; 1.0s avg latency</small>
-            </div>
-            <div>
-              <span>IN-FLIGHT QUEUE</span>
-              <strong>0 Pending</strong>
-              <small>All clear</small>
-            </div>
-          </div>
-          <div className={styles.healthLegend}>
-            <span>
-              <i />
-              Pipeline: Ready
-            </span>
-            <span>
-              <i />
-              Real-Time Ingestion
-            </span>
-            <span>
-              <ShieldCheck size={12} />
-              RLS Secured
-            </span>
-          </div>
-        </article>
-
-        <article
-          className={`${styles.panel} ${styles.accountsPanel}`}
-          id="accounts"
-        >
-          <div className={styles.panelHeader}>
-            <div>
-              <p className={styles.eyebrow}>INBOX CONNECTIVITY</p>
-              <h2>Connected Mailboxes</h2>
-            </div>
-            <span className={styles.countBadge}>
-              {accounts.length} account{accounts.length !== 1 ? "s" : ""} active
-            </span>
-          </div>
-          <p className={styles.panelDescription}>
-            Connect the Gmail inboxes you rely on. Strike analyzes, scores, and
-            summarizes your email stream.
-          </p>
-          <div className={styles.connectionSteps}>
-            <div className={styles.connectionStep}>
-              <span className={styles.stepNumber}>01</span>
-              <span className={styles.stepContent}>
-                <strong>Workspace secured</strong>
-                <small>Authenticated with Supabase RLS</small>
-              </span>
-              <CheckCircle2 size={17} />
-            </div>
-            <button
-              type="button"
-              className={styles.connectionStep}
-              onClick={accounts.length === 0 ? onConnectGmail : undefined}
-              disabled={accounts.length > 0}
-            >
-              <span className={styles.stepNumber}>02</span>
-              <span className={styles.stepContent}>
-                <strong>
-                  {accounts.length > 0
-                    ? "Inboxes Synchronized"
-                    : "Connect Gmail"}
-                </strong>
-                <small>
-                  {accounts.length > 0
-                    ? `${accounts[0].email_address}${accounts.length > 1 ? ` (+${accounts.length - 1} more)` : ""}`
-                    : "Connect securely with your Google account"}
-                </small>
-              </span>
-              {accounts.length > 0 ? (
-                <CheckCircle2 size={17} />
-              ) : (
-                <ArrowUpRight size={17} />
-              )}
-            </button>
-            <button
-              type="button"
-              className={styles.connectionStep}
-              onClick={() => onNavigateToTab?.("settings")}
-            >
-              <span className={styles.stepNumber}>03</span>
-              <span className={styles.stepContent}>
-                <strong>
-                  {userSettings?.whatsapp_destination
-                    ? "WhatsApp Alerts Active"
-                    : "Connect WhatsApp Alerts"}
-                </strong>
-                <small>
-                  {userSettings?.whatsapp_destination
-                    ? `Configured to ${userSettings.whatsapp_destination}`
-                    : "Add your phone number to receive real-time AI summaries"}
-                </small>
-              </span>
-              {userSettings?.whatsapp_destination ? (
-                <CheckCircle2 size={17} />
-              ) : (
-                <ArrowUpRight size={17} />
-              )}
-            </button>
-          </div>
-          <button
-            className={styles.connectButton}
-            onClick={onConnectGmail}
-            type="button"
-          >
-            Connect another account
-            <ArrowUpRight size={15} />
-          </button>
-        </article>
-      </section>
+      <ConfirmModal
+        isOpen={signOutModalOpen}
+        title="Sign out of Strike?"
+        description="You will be returned to the home page and need to sign in again."
+        confirmLabel="Sign Out"
+        cancelLabel="Cancel"
+        isDestructive={true}
+        isLoading={signingOut}
+        onConfirm={() => void executeSignOut()}
+        onClose={() => setSignOutModalOpen(false)}
+      />
     </div>
   );
 }

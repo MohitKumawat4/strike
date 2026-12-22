@@ -1,136 +1,105 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Strike V2 — WhatsApp & Smart Rules Tab (Clean Automation & Customizability)
+ *
+ * Replaces the old 1,368-line Settings monolith with a focused 7/5 split:
+ *  - Left: WhatsApp phone setup + Test, Master Switches (ConfirmModal),
+ *    Summary Style & Priority Sensitivity, Quiet Hours (DND) & Morning
+ *    Briefing, VIP Senders, Ignored Words, Custom Plain-English Guidance.
+ *  - Right: Live Interactive WhatsApp Alert Preview updating in real time.
+ * Zero developer jargon (no "Pipeline", "AI Triage", "OAuth", "Heuristic").
+ * ═══════════════════════════════════════════════════════════════════════════ */
 "use client";
 
-import { saveUserSettings } from "@/database/user-settings";
-import ui from "./modern-tabs.module.css";
-
-import { useEffect, useRef, useState } from "react";
-import { useTheme } from "@/app/theme-provider";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
-  LogOut,
-  MessageSquare,
+  Clock,
+  MessageCircle,
   Moon,
   Plus,
   Send,
-  Settings2,
-  Shield,
+  ShieldCheck,
   Sliders,
   Sparkles,
-  Sun,
+  Star,
   Tag,
   Trash2,
-  User,
   X,
 } from "lucide-react";
-
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
+import { saveUserSettings } from "@/database/user-settings";
+import type { PipelineControls } from "@/common/pipeline-controls";
 import type { UserSettings } from "../dashboard-shell";
 import { ConfirmModal } from "../confirm-modal";
 
 const COUNTRY_CODES = [
-  { code: "+91", label: "India (+91)", flag: "🇮🇳" },
-  { code: "+1", label: "US / Canada (+1)", flag: "🇺🇸" },
-  { code: "+44", label: "UK (+44)", flag: "🇬🇧" },
-  { code: "+971", label: "UAE (+971)", flag: "🇦🇪" },
-  { code: "+65", label: "Singapore (+65)", flag: "🇸🇬" },
-  { code: "+49", label: "Germany (+49)", flag: "🇩🇪" },
-  { code: "+61", label: "Australia (+61)", flag: "🇦🇺" },
-  { code: "+33", label: "France (+33)", flag: "🇫🇷" },
-  { code: "+81", label: "Japan (+81)", flag: "🇯🇵" },
-  { code: "+55", label: "Brazil (+55)", flag: "🇧🇷" },
-  { code: "+966", label: "Saudi Arabia (+966)", flag: "🇸🇦" },
-  { code: "+27", label: "South Africa (+27)", flag: "🇿🇦" },
-  { code: "+86", label: "China (+86)", flag: "🇨🇳" },
-  { code: "+82", label: "South Korea (+82)", flag: "🇰🇷" },
-  { code: "+39", label: "Italy (+39)", flag: "🇮🇹" },
-  { code: "+34", label: "Spain (+34)", flag: "🇪🇸" },
-  { code: "+31", label: "Netherlands (+31)", flag: "🇳🇱" },
-  { code: "+41", label: "Switzerland (+41)", flag: "🇨🇭" },
-  { code: "+46", label: "Sweden (+46)", flag: "🇸🇪" },
-  { code: "+62", label: "Indonesia (+62)", flag: "🇮🇩" },
-  { code: "+60", label: "Malaysia (+60)", flag: "🇲🇾" },
-  { code: "+63", label: "Philippines (+63)", flag: "🇵🇭" },
-  { code: "+64", label: "New Zealand (+64)", flag: "🇳🇿" },
-  { code: "+52", label: "Mexico (+52)", flag: "🇲🇽" },
-  { code: "+234", label: "Nigeria (+234)", flag: "🇳🇬" },
-  { code: "+254", label: "Kenya (+254)", flag: "🇰🇪" },
-  { code: "+20", label: "Egypt (+20)", flag: "🇪🇬" },
-  { code: "+92", label: "Pakistan (+92)", flag: "🇵🇰" },
-  { code: "+880", label: "Bangladesh (+880)", flag: "🇧🇩" },
-  { code: "+94", label: "Sri Lanka (+94)", flag: "🇱🇰" },
-  { code: "+977", label: "Nepal (+977)", flag: "🇳🇵" },
+  { code: "+91", label: "India (+91)" },
+  { code: "+1", label: "US / Canada (+1)" },
+  { code: "+44", label: "UK (+44)" },
+  { code: "+971", label: "UAE (+971)" },
+  { code: "+65", label: "Singapore (+65)" },
+  { code: "+61", label: "Australia (+61)" },
+  { code: "+49", label: "Germany (+49)" },
+  { code: "+33", label: "France (+33)" },
+  { code: "+81", label: "Japan (+81)" },
+  { code: "+966", label: "Saudi Arabia (+966)" },
 ];
 
-function parseInitialPhone(raw: string | null | undefined): {
-  code: string;
-  number: string;
-} {
+function parse_initial_phone(raw: string | null | undefined): { code: string; number: string } {
   if (!raw) return { code: "+91", number: "" };
   const cleaned = raw.trim();
   const withPlus = cleaned.startsWith("+") ? cleaned : `+${cleaned}`;
-
-  // Sort country codes by descending code length to match longest prefix first (+971 before +9)
-  const sorted = [...COUNTRY_CODES].sort(
-    (a, b) => b.code.length - a.code.length,
-  );
+  const sorted = [...COUNTRY_CODES].sort((a, b) => b.code.length - a.code.length);
   const matched = sorted.find((c) => withPlus.startsWith(c.code));
   if (matched) {
-    return {
-      code: matched.code,
-      number: withPlus.slice(matched.code.length).replace(/\D/g, ""),
-    };
+    return { code: matched.code, number: withPlus.slice(matched.code.length).replace(/\D/g, "") };
   }
-
   const match = withPlus.match(/^(\+\d{1,4})(\d+)$/);
-  if (match) {
-    return { code: match[1], number: match[2] };
-  }
+  if (match) return { code: match[1], number: match[2] };
   return { code: "+91", number: cleaned.replace(/\D/g, "") };
 }
 
 type SettingsTabProps = {
-  onOpenProcessing?: () => void;
   email: string;
   userSettings: UserSettings | null;
-  onUpdateUserSettings?: (settings: UserSettings) => void;
+  onUpdateUserSettings?: (settings: Partial<UserSettings>) => void;
 };
 
-export function SettingsTab({
-  onOpenProcessing,
-  email,
-  userSettings,
-  onUpdateUserSettings,
-}: SettingsTabProps) {
-  const { resolvedTheme, setTheme } = useTheme();
+export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabProps) {
   const router = useRouter();
-  const [isSigningOut, setIsSigningOut] = useState(false);
-  const [is_sign_out_modal_open, set_is_sign_out_modal_open] = useState(false);
-  const [is_disconnect_wa_modal_open, set_is_disconnect_wa_modal_open] = useState(false);
 
-  /* Parse existing phone into country code and local number */
-  const initialPhone = parseInitialPhone(userSettings?.whatsapp_destination);
+  const initialPhone = parse_initial_phone(userSettings?.whatsapp_destination);
   const [countryCode, setCountryCode] = useState(initialPhone.code);
   const [phoneNumber, setPhoneNumber] = useState(initialPhone.number);
   const [savedDestination, setSavedDestination] = useState<string | null>(
     userSettings?.whatsapp_destination ?? null,
   );
 
-  const [importanceThreshold, setImportanceThreshold] = useState(
-    userSettings?.importance_threshold ?? 0.5,
+  // Plain-English priority preset mapped cleanly to threshold
+  const [importanceThreshold, setImportanceThreshold] = useState<number>(
+    userSettings?.importance_threshold ?? 0.65,
   );
-  const [retentionDays, setRetentionDays] = useState(
-    userSettings?.raw_body_retention_days ?? 30,
+  const [summaryStyle, setSummaryStyle] = useState<"brief" | "standard" | "detailed">(
+    userSettings?.summary_style || "standard",
   );
-  const [notifyImportant, setNotifyImportant] = useState(
-    userSettings?.notify_on_important ?? true,
+  const [includeActionItems, setIncludeActionItems] = useState<boolean>(
+    userSettings?.include_action_items !== false,
   );
-  const [notifyFailures, setNotifyFailures] = useState(
-    userSettings?.notify_on_failure ?? true,
+  const [includeGmailLabels, setIncludeGmailLabels] = useState<boolean>(
+    userSettings?.include_gmail_labels !== false,
+  );
+  const [quietEnabled, setQuietEnabled] = useState<boolean>(
+    userSettings?.quiet_hours?.enabled === true,
+  );
+  const [quietStart, setQuietStart] = useState<string>(userSettings?.quiet_hours?.start || "22:00");
+  const [quietEnd, setQuietEnd] = useState<string>(userSettings?.quiet_hours?.end || "08:00");
+  const [briefingTime, setBriefingTime] = useState<string>(
+    userSettings?.quiet_hours?.briefing_time || "08:00",
   );
 
-  /* Custom AI Priority Rules State */
+  // VIP & Ignore rules
   const [customInstructions, setCustomInstructions] = useState(
     userSettings?.custom_priority_rules?.instructions ?? "",
   );
@@ -143,1225 +112,684 @@ export function SettingsTab({
   const [vipInput, setVipInput] = useState("");
   const [ignoreInput, setIgnoreInput] = useState("");
 
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-  const draftDirty = useRef(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [isDisconnecting, setIsDisconnecting] = useState(false);
+  // Operation feedback
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [testingWa, setTestingWa] = useState(false);
+  const [disconnectingWa, setDisconnectingWa] = useState(false);
+  const [disconnectModalOpen, setDisconnectModalOpen] = useState(false);
 
-  /* Test WhatsApp delivery state */
-  const [isTestingWhatsApp, setIsTestingWhatsApp] = useState(false);
-  const [testResult, setTestResult] = useState<{
-    success?: boolean;
-    message?: string;
+  const [switchConfirm, setSwitchConfirm] = useState<{
+    key: "use_ai" | "send_whatsapp" | "filter_unwanted";
+    nextVal: boolean;
+    title: string;
+    description: string;
   } | null>(null);
+  const [switchSaving, setSwitchSaving] = useState(false);
 
-  /* Derived full international E.164 phone string */
-  const fullWhatsappDestination = phoneNumber.trim()
-    ? `${countryCode}${phoneNumber.trim()}`
-    : "";
-
-  /* Sync state whenever userSettings prop updates from server */
   useEffect(() => {
-    if (userSettings && !draftDirty.current) {
-      setSavedDestination(userSettings.whatsapp_destination ?? null);
-      const parsed = parseInitialPhone(userSettings.whatsapp_destination);
-      setCountryCode(parsed.code);
-      setPhoneNumber(parsed.number);
-      if (userSettings.importance_threshold !== undefined) {
-        setImportanceThreshold(userSettings.importance_threshold);
-      }
-      if (userSettings.raw_body_retention_days !== undefined) {
-        setRetentionDays(userSettings.raw_body_retention_days);
-      }
-      if (userSettings.notify_on_important !== undefined) {
-        setNotifyImportant(userSettings.notify_on_important);
-      }
-      if (userSettings.notify_on_failure !== undefined) {
-        setNotifyFailures(userSettings.notify_on_failure);
-      }
-      if (userSettings.custom_priority_rules) {
-        setCustomInstructions(
-          userSettings.custom_priority_rules.instructions ?? "",
-        );
-        setVipSenders(userSettings.custom_priority_rules.vipSenders ?? []);
-        setIgnoreKeywords(
-          userSettings.custom_priority_rules.ignoreKeywords ?? [],
-        );
-      }
-    }
+    if (!userSettings) return;
+    setSavedDestination(userSettings.whatsapp_destination ?? null);
   }, [userSettings]);
 
-  function handleAddVipSender() {
-    draftDirty.current = true;
-    const trimmed = vipInput.trim().toLowerCase().replace(/^@/, "");
-    if (!trimmed) return;
-    if (!vipSenders.includes(trimmed)) {
-      setVipSenders([...vipSenders, trimmed]);
+  const controls: PipelineControls = userSettings?.pipeline || {
+    receive_emails: true,
+    filter_unwanted: true,
+    use_ai: true,
+    send_whatsapp: true,
+  };
+
+  const fullPhone = phoneNumber.trim() ? `${countryCode}${phoneNumber.trim().replace(/\D/g, "")}` : "";
+  const isWindowOpen = userSettings?.window_status === "OPEN";
+
+  function addVip() {
+    const val = vipInput.trim().toLowerCase().replace(/^@/, "");
+    if (!val || vipSenders.includes(val)) {
+      setVipInput("");
+      return;
     }
+    setVipSenders((prev) => [...prev, val]);
     setVipInput("");
   }
 
-  function handleRemoveVipSender(target: string) {
-    draftDirty.current = true;
-    setVipSenders(vipSenders.filter((s) => s !== target));
-  }
-
-  function handleAddIgnoreKeyword() {
-    draftDirty.current = true;
-    const trimmed = ignoreInput.trim().toLowerCase();
-    if (!trimmed) return;
-    if (!ignoreKeywords.includes(trimmed)) {
-      setIgnoreKeywords([...ignoreKeywords, trimmed]);
+  function addIgnore() {
+    const val = ignoreInput.trim().toLowerCase();
+    if (!val || ignoreKeywords.includes(val)) {
+      setIgnoreInput("");
+      return;
     }
+    setIgnoreKeywords((prev) => [...prev, val]);
     setIgnoreInput("");
   }
 
-  function handleRemoveIgnoreKeyword(target: string) {
-    draftDirty.current = true;
-    setIgnoreKeywords(ignoreKeywords.filter((k) => k !== target));
-  }
-
-  /* Sign out handler - redirects to landing page */
-  async function handleSignOut() {
-    setIsSigningOut(true);
-    const supabase = createSupabaseBrowserClient();
-    await supabase.auth.signOut();
-    router.replace("/");
-    router.refresh();
-  }
-
-  /* Disconnect WhatsApp recipient */
-  async function handleDisconnectWhatsApp() {
-    setIsDisconnecting(true);
+  async function applyMasterSwitch() {
+    if (!switchConfirm) return;
+    setSwitchSaving(true);
+    const nextPipeline: PipelineControls = { ...controls, [switchConfirm.key]: switchConfirm.nextVal };
     try {
-      const supabase = createSupabaseBrowserClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (user) {
-        const { error: saveError } = await saveUserSettings(supabase, {
-          user_id: user.id,
-          whatsapp_destination: null,
-          importance_threshold: importanceThreshold,
-          raw_body_retention_days: retentionDays,
-          notification_preferences: {
-            notify_on_important: notifyImportant,
-            notify_on_failure: notifyFailures,
-            ...(userSettings?.pipeline ? { pipeline: userSettings.pipeline } : {}),
-          },
-          updated_at: new Date().toISOString(),
-        });
-        if (saveError) throw saveError;
-      }
-
-      setSavedDestination(null);
-      setPhoneNumber("");
-      setTestResult(null);
-
-      onUpdateUserSettings?.({
-        importance_threshold: importanceThreshold,
-        raw_body_retention_days: retentionDays,
-        notify_on_important: notifyImportant,
-        notify_on_failure: notifyFailures,
-        whatsapp_destination: null,
-        pipeline: userSettings?.pipeline,
-        disable_processing: false,
-      });
-
-      router.refresh();
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Could not disconnect WhatsApp.");
-    } finally {
-      setIsDisconnecting(false);
-    }
-  }
-
-  /* Send Test WhatsApp Notification & Auto-Persist on Success */
-  async function handleTestWhatsApp() {
-    if (!phoneNumber.trim()) {
-      setTestResult({
-        success: false,
-        message: "Please enter your WhatsApp phone number first.",
-      });
-      return;
-    }
-
-    setIsTestingWhatsApp(true);
-    setTestResult(null);
-
-    try {
-      const res = await fetch("/api/whatsapp/test", {
-        method: "POST",
+      const res = await fetch("/api/settings/pipeline", {
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ destinationPhone: fullWhatsappDestination }),
+        body: JSON.stringify(nextPipeline),
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setTestResult({
-          success: false,
-          message: data.error || "Failed to send test message.",
-        });
+      if (res.ok) {
+        onUpdateUserSettings?.({ pipeline: nextPipeline });
+        setFeedback({ kind: "ok", text: "Updated your smart control switch." });
       } else {
-        setTestResult({
-          success: true,
-          message: `Test alert sent to ${fullWhatsappDestination}!`,
-        });
-
-        // Auto-save destination to Supabase so it immediately persists on refresh
-        const supabase = createSupabaseBrowserClient();
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        if (user) {
-          const rulesObj = {
-            instructions: customInstructions.trim(),
-            vipSenders,
-            ignoreKeywords,
-          };
-
-          const { error: saveError } = await saveUserSettings(supabase, {
-            user_id: user.id,
-            whatsapp_destination: fullWhatsappDestination,
-            importance_threshold: importanceThreshold,
-            raw_body_retention_days: retentionDays,
-            notification_preferences: {
-              notify_on_important: notifyImportant,
-              notify_on_failure: notifyFailures,
-              ...(userSettings?.pipeline ? { pipeline: userSettings.pipeline } : {}),
-            },
-            custom_priority_rules: rulesObj,
-            updated_at: new Date().toISOString(),
-          });
-          if (saveError) throw saveError;
-
-          setSavedDestination(fullWhatsappDestination);
-          onUpdateUserSettings?.({
-            importance_threshold: importanceThreshold,
-            raw_body_retention_days: retentionDays,
-            notify_on_important: notifyImportant,
-            notify_on_failure: notifyFailures,
-            whatsapp_destination: fullWhatsappDestination,
-            custom_priority_rules: rulesObj,
-            pipeline: userSettings?.pipeline,
-            disable_processing: false,
-          });
-          router.refresh();
-        }
+        setFeedback({ kind: "err", text: "Could not update switch right now." });
       }
-    } catch (err: unknown) {
-      setTestResult({
-        success: false,
-        message: err instanceof Error ? err.message : "Network error",
-      });
     } finally {
-      setIsTestingWhatsApp(false);
+      setSwitchSaving(false);
+      setSwitchConfirm(null);
     }
   }
 
-  /* Save settings to user_settings table */
-  async function handleSave() {
-    setIsSaving(true);
-    setSaveSuccess(false);
-    setSaveError(null);
-
+  async function handleSaveAll() {
+    setSaving(true);
+    setFeedback(null);
     try {
       const supabase = createSupabaseBrowserClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error("Please sign in again.");
 
-      if (!user) throw new Error("Please sign in again to save preferences.");
-
-      const rulesObj = {
+      const nextRules = {
         instructions: customInstructions.trim(),
         vipSenders,
         ignoreKeywords,
       };
+      const nextQuiet = {
+        enabled: quietEnabled,
+        start: quietStart,
+        end: quietEnd,
+        briefing_time: briefingTime,
+      };
 
       const { error } = await saveUserSettings(supabase, {
         user_id: user.id,
-        whatsapp_destination: fullWhatsappDestination || null,
+        whatsapp_destination: fullPhone || null,
         importance_threshold: importanceThreshold,
-        raw_body_retention_days: retentionDays,
+        custom_priority_rules: nextRules,
         notification_preferences: {
-          notify_on_important: notifyImportant,
-          notify_on_failure: notifyFailures,
-          ...(userSettings?.pipeline ? { pipeline: userSettings.pipeline } : {}),
+          notify_on_important: true,
+          summary_style: summaryStyle,
+          include_action_items: includeActionItems,
+          include_gmail_labels: includeGmailLabels,
+          quiet_hours: nextQuiet,
         },
-        custom_priority_rules: rulesObj,
         updated_at: new Date().toISOString(),
       });
 
-      if (error) {
-        throw error;
-      }
+      if (error) throw error;
 
-      setSavedDestination(fullWhatsappDestination || null);
+      setSavedDestination(fullPhone || null);
       onUpdateUserSettings?.({
+        whatsapp_destination: fullPhone || null,
         importance_threshold: importanceThreshold,
-        raw_body_retention_days: retentionDays,
-        notify_on_important: notifyImportant,
-        notify_on_failure: notifyFailures,
-        whatsapp_destination: fullWhatsappDestination || null,
-        custom_priority_rules: rulesObj,
-        pipeline: userSettings?.pipeline,
-        disable_processing: false,
+        custom_priority_rules: nextRules,
+        summary_style: summaryStyle,
+        include_action_items: includeActionItems,
+        include_gmail_labels: includeGmailLabels,
+        quiet_hours: nextQuiet,
       });
-
-      draftDirty.current = false;
-      setSaveSuccess(true);
+      setFeedback({ kind: "ok", text: "Saved your WhatsApp & Smart Rule preferences." });
       router.refresh();
-      setTimeout(() => setSaveSuccess(false), 3000);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Could not save preferences. Please retry.");
+      setFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Could not save preferences.",
+      });
     } finally {
-      setIsSaving(false);
+      setSaving(false);
     }
   }
 
-  /* User initials for avatar */
-  const initials = email.slice(0, 2).toUpperCase();
+  async function handleTestWhatsApp() {
+    if (!fullPhone) {
+      setFeedback({ kind: "err", text: "Enter your WhatsApp phone number first." });
+      return;
+    }
+    setTestingWa(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/whatsapp/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ destinationPhone: fullPhone }),
+      });
+      const data = (await res.json()) as { success?: boolean; error?: string };
+      if (res.ok && data.success) {
+        setSavedDestination(fullPhone);
+        onUpdateUserSettings?.({ whatsapp_destination: fullPhone });
+        setFeedback({ kind: "ok", text: `Test alert sent to ${fullPhone}! Check your WhatsApp.` });
+      } else {
+        setFeedback({ kind: "err", text: data.error || "Could not send test alert. Make sure you've messaged Strike on WhatsApp recently." });
+      }
+    } finally {
+      setTestingWa(false);
+    }
+  }
+
+  async function handleDisconnectWhatsApp() {
+    setDisconnectingWa(true);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        await saveUserSettings(supabase, {
+          user_id: user.id,
+          whatsapp_destination: null,
+          updated_at: new Date().toISOString(),
+        });
+      }
+      setSavedDestination(null);
+      setPhoneNumber("");
+      onUpdateUserSettings?.({ whatsapp_destination: null });
+      setFeedback({ kind: "ok", text: "Disconnected your WhatsApp number." });
+      router.refresh();
+    } finally {
+      setDisconnectingWa(false);
+      setDisconnectModalOpen(false);
+    }
+  }
+
+  const previewSummary =
+    summaryStyle === "brief"
+      ? "Client confirmed the Q3 design scope and requested the final invoice by Friday 5 PM."
+      : summaryStyle === "detailed"
+        ? "Aarav Mehta from Horizon Studio approved the revised Q3 deliverables and asked for the final GST invoice before Friday at 5:00 PM so finance can clear payment in this week's batch."
+        : "Horizon Studio approved the Q3 scope and requested the final invoice by Friday 5 PM to process payment this week.";
 
   return (
-    <div className={ui.page} onChangeCapture={() => { draftDirty.current = true; }}>
-      {saveError && <p role="alert">{saveError}</p>}
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <style>{`
+        .wr-split { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 18px; align-items: start; }
+        .wr-left { grid-column: span 7; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+        .wr-right { grid-column: span 5; position: sticky; top: 88px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+        .wr-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; box-shadow: var(--card-shadow); display: flex; flex-direction: column; gap: 14px; }
+        .wr-input, .wr-select, .wr-textarea {
+          width: 100%; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--field-border);
+          background: var(--field); color: var(--ink); font-size: 0.86rem; font-family: inherit;
+        }
+        .wr-pill-btn {
+          flex: 1; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line);
+          background: var(--surface-muted); color: var(--ink); font-size: 0.8rem; font-weight: 600; cursor: pointer; text-align: center;
+        }
+        .wr-pill-btn[data-active="true"] {
+          background: var(--brand-plum); color: var(--brand-plum-text); border-color: var(--brand-plum);
+        }
+        .wr-switch { position: relative; width: 42px; height: 24px; border-radius: 999px; border: 0; background: var(--line); transition: background 0.16s ease; flex-shrink: 0; padding: 0; cursor: pointer; }
+        .wr-switch[data-on="true"] { background: var(--brand-plum); }
+        .wr-switch-dot { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #ffffff; transition: transform 0.16s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
+        .wr-switch[data-on="true"] .wr-switch-dot { transform: translateX(18px); }
+        .wr-tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-pill); color: var(--brand-plum); font-size: 0.78rem; font-weight: 650; }
+        @media (max-width: 1080px) {
+          .wr-left, .wr-right { grid-column: span 12; position: static; }
+        }
+      `}</style>
+
       {/* Header */}
-      <div className="dashboard-title-row">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <p className="eyebrow">PREFERENCES</p>
-          <h1>Settings</h1>
-          <p className="dashboard-subtitle">
-            Manage your account, appearance, and notification preferences.
+          <h1 style={{ margin: 0, fontSize: "1.45rem", fontWeight: 750, letterSpacing: "-0.02em", color: "var(--ink)" }}>
+            WhatsApp &amp; Smart Rules
+          </h1>
+          <p style={{ margin: "3px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>
+            Customize how Strike summarizes your emails, when it alerts you on WhatsApp, and who matters most.
           </p>
         </div>
-      </div>
-
-      <nav className={ui.sectionNav} aria-label="Settings sections">
-        {[
-          ["settings-profile", "Profile"],
-          ["settings-appearance", "Appearance"],
-          ["settings-ingestion-only", "Pipeline"],
-          ["settings-preferences", "Processing"],
-          ["settings-rules", "AI rules"],
-          ["whatsapp-settings", "WhatsApp"],
-          ["settings-notifications", "Notifications"],
-        ].map(([id, label]) => (
-          <a key={id} href={`#${id}`}>
-            {label}
-          </a>
-        ))}
-      </nav>
-      {/* Profile Card */}
-      <div className="panel settings-section" id="settings-profile">
-        <div className="settings-section-header">
-          <User size={18} />
-          <h2>Profile</h2>
-        </div>
-        <div className="profile-card-content">
-          <div className="profile-avatar-large">{initials}</div>
-          <div className="profile-info">
-            <h3>{email}</h3>
-            <p className="muted-text">Signed in securely</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Appearance */}
-      <div className="panel settings-section" id="settings-appearance">
-        <div className="settings-section-header">
-          <Sun size={18} />
-          <h2>Appearance</h2>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-label">
-            <strong>Theme</strong>
-            <span>Choose between light and dark mode</span>
-          </div>
-          <div className="theme-toggle-group">
-            <button
-              aria-pressed={resolvedTheme === "light"}
-              className={`theme-toggle-btn ${resolvedTheme === "light" ? "theme-toggle-active" : ""}`}
-              onClick={() => setTheme("light")}
-              type="button"
-            >
-              <Sun size={16} />
-              Light
-            </button>
-            <button
-              aria-pressed={resolvedTheme === "dark"}
-              className={`theme-toggle-btn ${resolvedTheme === "dark" ? "theme-toggle-active" : ""}`}
-              onClick={() => setTheme("dark")}
-              type="button"
-            >
-              <Moon size={16} />
-              Dark
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="panel settings-section" id="settings-ingestion-only">
-        <div className="settings-section-header">
-          <Settings2 size={18} />
-          <h2>Pipeline controls</h2>
-        </div>
-        <p className="muted-text">
-          Receiving, filtering, AI, and WhatsApp controls are now in the
-          Processing tab. Your existing preferences are preserved.
-        </p>
         <button
           type="button"
-          className="secondary-button"
-          onClick={onOpenProcessing}
-        >
-          Open Processing
-        </button>
-      </div>
-
-      {/* Processing Preferences */}
-      <div className="panel settings-section" id="settings-preferences">
-        <div className="settings-section-header">
-          <Settings2 size={18} />
-          <h2>Processing Preferences</h2>
-        </div>
-
-        {/* Importance Threshold Slider */}
-        <div className="settings-row">
-          <div className="settings-row-label">
-            <strong>Importance threshold</strong>
-            <span>Emails scored above this will be flagged as important</span>
-          </div>
-          <div className="settings-slider-group">
-            <input
-              aria-label="Importance threshold"
-              className="settings-slider"
-              max="1"
-              min="0"
-              onChange={(e) =>
-                setImportanceThreshold(parseFloat(e.target.value))
-              }
-              step="0.05"
-              type="range"
-              value={importanceThreshold}
-            />
-            <span className="settings-slider-value">
-              {(importanceThreshold * 100).toFixed(0)}%
-            </span>
-          </div>
-        </div>
-
-        <div className={ui.policyPreview}>
-          <span className={ui.overline}>YOUR PRIORITY LENS</span>
-          <div className={ui.policyScale}>
-            <i style={{ width: `${importanceThreshold * 100}%` }} />
-            <span style={{ left: `${importanceThreshold * 100}%` }} />
-          </div>
-          <div className={ui.policyLabels}>
-            <span>More inclusive</span>
-            <strong>{(importanceThreshold * 100).toFixed(0)}% threshold</strong>
-            <span>More selective</span>
-          </div>
-          <p>
-            {importanceThreshold < 0.4
-              ? "A broader range of emails can qualify for priority attention."
-              : importanceThreshold < 0.75
-                ? "Keep a balanced focus on emails with stronger importance signals."
-                : "Focus on emails with the strongest importance scores."}{" "}
-            Your VIP and custom rules also inform triage.
-          </p>
-        </div>
-        {/* Retention Days */}
-        <div className="settings-row">
-          <div className="settings-row-label">
-            <strong>Raw body retention</strong>
-            <span>How many days to keep raw email body data</span>
-          </div>
-          <div className="settings-input-group">
-            <input
-              aria-label="Raw body retention in days"
-              className="settings-number-input"
-              max="365"
-              min="1"
-              onChange={(e) =>
-                setRetentionDays(parseInt(e.target.value, 10) || 30)
-              }
-              type="number"
-              value={retentionDays}
-            />
-            <span>days</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Custom AI Triage & Priority Rules */}
-      <div className="panel settings-section" id="settings-rules">
-        <div
-          className="settings-section-header"
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: "10px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <Sliders size={18} />
-            <h2>AI Triage & Priority Rules</h2>
-          </div>
-          <span
-            style={{
-              fontSize: "11.5px",
-              fontWeight: 650,
-              padding: "3px 10px",
-              borderRadius: "999px",
-              background: "rgba(80, 45, 85, 0.08)",
-              color: "var(--brand-plum)",
-              border: "1px solid var(--line)",
-            }}
-          >
-            Active in AI Pipeline
-          </span>
-        </div>
-
-        <p
-          style={{
-            fontSize: "13px",
-            color: "var(--muted)",
-            margin: "4px 0 16px 0",
-            lineHeight: 1.5,
-          }}
-        >
-          Personalize the AI classifier to your exact workflow. These rules are
-          used automatically to prioritize your most important emails.
-        </p>
-
-        {/* 1. Custom Prompt Guidance */}
-        <div
-          className="settings-row"
-          style={{
-            alignItems: "flex-start",
-            borderBottom: "1px solid var(--line)",
-            paddingBottom: "18px",
-          }}
-        >
-          <div className="settings-row-label" style={{ maxWidth: "340px" }}>
-            <strong>Custom Prompt Guidance</strong>
-            <span>
-              Describe what emails are high priority vs. low priority in your
-              own words.
-            </span>
-          </div>
-          <div style={{ flex: 1, minWidth: "260px" }}>
-            <textarea
-              className="text-input"
-              rows={3}
-              placeholder="E.g., Prioritize customer bug reports, security advisories, billing invoices, and critical system alerts. Deprioritize marketing newsletters, product announcements, and social updates."
-              value={customInstructions}
-              onChange={(e) => setCustomInstructions(e.target.value)}
-              style={{
-                width: "100%",
-                background: "var(--surface-muted)",
-                border: "1px solid var(--line)",
-                color: "var(--ink)",
-                borderRadius: "10px",
-                padding: "10px 12px",
-                fontSize: "13.5px",
-                lineHeight: 1.45,
-                resize: "vertical",
-                fontFamily: "inherit",
-              }}
-            />
-          </div>
-        </div>
-
-        {/* 2. VIP Senders & Domains */}
-        <div
-          className="settings-row"
-          style={{
-            alignItems: "flex-start",
-            borderBottom: "1px solid var(--line)",
-            paddingBottom: "18px",
-          }}
-        >
-          <div className="settings-row-label" style={{ maxWidth: "340px" }}>
-            <strong>VIP Senders & Domains</strong>
-            <span>
-              Senders or domains (e.g. boss@company.com, stripe.com, google.com)
-              always marked Important.
-            </span>
-          </div>
-          <div style={{ flex: 1, minWidth: "260px" }}>
-            <div style={{ display: "flex", gap: "8px", marginBottom: "10px" }}>
-              <input
-                type="text"
-                className="text-input"
-                placeholder="e.g. client@domain.com or stripe.com"
-                value={vipInput}
-                onChange={(e) => setVipInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddVipSender();
-                  }
-                }}
-                style={{
-                  flex: 1,
-                  background: "var(--surface-muted)",
-                  border: "1px solid var(--line)",
-                  color: "var(--ink)",
-                  borderRadius: "10px",
-                  padding: "8px 12px",
-                  fontSize: "13.5px",
-                  height: "38px",
-                }}
-              />
-              <button
-                type="button"
-                onClick={handleAddVipSender}
-                disabled={!vipInput.trim()}
-                className="secondary-button"
-                style={{
-                  height: "38px",
-                  padding: "0 14px",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "5px",
-                  borderRadius: "10px",
-                  cursor: !vipInput.trim() ? "not-allowed" : "pointer",
-                }}
-              >
-                <Plus size={14} />
-                <span>Add VIP</span>
-              </button>
-            </div>
-
-            {/* VIP Tags */}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-              {vipSenders.length > 0 ? (
-                vipSenders.map((vip) => (
-                  <span
-                    key={vip}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      padding: "4px 10px",
-                      borderRadius: "8px",
-                      background: "rgba(34, 197, 94, 0.12)",
-                      border: "1px solid rgba(34, 197, 94, 0.3)",
-                      color: "var(--ink)",
-                      fontSize: "12px",
-                      fontWeight: 600,
-                    }}
-                  >
-                    <Tag size={11} style={{ color: "#16a34a" }} />
-                    <span>{vip}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveVipSender(vip)}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        padding: 0,
-                        cursor: "pointer",
-                        color: "var(--muted)",
-                        display: "flex",
-                        alignItems: "center",
-                      }}
-                      title={`Remove ${vip}`}
-                    >
-                      <X size={12} />
-                    </button>
-                  </span>
-                ))
-              ) : (
-                <span
-                  style={{
-                    fontSize: "12px",
-                    color: "var(--muted-light)",
-                    fontStyle: "italic",
-                  }}
-                >
-                  No VIP senders added yet.
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Ignore & Low-Priority Keywords */}
-        <div className="settings-row" style={{ alignItems: "flex-start" }}>
-          <div className="settings-row-label" style={{ maxWidth: "340px" }}>
-            <strong>Ignore / Low Priority Keywords</strong>
-            <span>
-              Emails with these subject words (e.g. webinar, newsletter, digest)
-              will be deprioritized.
-            </span>
-          </div>
-          <div style={{ flex: 1, minWidth: "260px" }}>
-            <div style={{ display: "flex", gap: "8px", marginBottom: "10px" }}>
-              <input
-                type="text"
-                className="text-input"
-                placeholder="e.g. newsletter, webinar, digest"
-                value={ignoreInput}
-                onChange={(e) => setIgnoreInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddIgnoreKeyword();
-                  }
-                }}
-                style={{
-                  flex: 1,
-                  background: "var(--surface-muted)",
-                  border: "1px solid var(--line)",
-                  color: "var(--ink)",
-                  borderRadius: "10px",
-                  padding: "8px 12px",
-                  fontSize: "13.5px",
-                  height: "38px",
-                }}
-              />
-              <button
-                type="button"
-                onClick={handleAddIgnoreKeyword}
-                disabled={!ignoreInput.trim()}
-                className="secondary-button"
-                style={{
-                  height: "38px",
-                  padding: "0 14px",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "5px",
-                  borderRadius: "10px",
-                  cursor: !ignoreInput.trim() ? "not-allowed" : "pointer",
-                }}
-              >
-                <Plus size={14} />
-                <span>Add Keyword</span>
-              </button>
-            </div>
-
-            {/* Ignore Keyword Tags */}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-              {ignoreKeywords.length > 0 ? (
-                ignoreKeywords.map((kw) => (
-                  <span
-                    key={kw}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      padding: "4px 10px",
-                      borderRadius: "8px",
-                      background: "rgba(239, 68, 68, 0.08)",
-                      border: "1px solid rgba(239, 68, 68, 0.25)",
-                      color: "var(--ink)",
-                      fontSize: "12px",
-                      fontWeight: 600,
-                    }}
-                  >
-                    <Tag size={11} style={{ color: "#ef4444" }} />
-                    <span>{kw}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveIgnoreKeyword(kw)}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        padding: 0,
-                        cursor: "pointer",
-                        color: "var(--muted)",
-                        display: "flex",
-                        alignItems: "center",
-                      }}
-                      title={`Remove ${kw}`}
-                    >
-                      <X size={12} />
-                    </button>
-                  </span>
-                ))
-              ) : (
-                <span
-                  style={{
-                    fontSize: "12px",
-                    color: "var(--muted-light)",
-                    fontStyle: "italic",
-                  }}
-                >
-                  No ignore keywords added yet.
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* WhatsApp Delivery Configuration */}
-      <div className="panel settings-section" id="whatsapp-settings">
-        <div
-          className="settings-section-header"
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: "10px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <MessageSquare size={18} />
-            <h2>WhatsApp Instant Delivery</h2>
-          </div>
-          <span
-            style={{
-              fontSize: "11.5px",
-              fontWeight: 650,
-              padding: "3px 10px",
-              borderRadius: "999px",
-              background: "var(--surface-muted)",
-              color: "var(--muted)",
-              border: "1px solid var(--line)",
-            }}
-          >
-            1 Active Recipient Allowed
-          </span>
-        </div>
-
-        {/* Active Connected Number Status Card */}
-        {savedDestination ? (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "12px 16px",
-              borderRadius: "10px",
-              background: "rgba(34, 197, 94, 0.08)",
-              border: "1px solid rgba(34, 197, 94, 0.25)",
-              marginTop: "14px",
-              marginBottom: "16px",
-              flexWrap: "wrap",
-              gap: "12px",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <div
-                style={{
-                  width: "28px",
-                  height: "28px",
-                  borderRadius: "50%",
-                  background: "rgba(34, 197, 94, 0.2)",
-                  color: "#16a34a",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <CheckCircle2 size={16} />
-              </div>
-              <div>
-                <div
-                  style={{
-                    fontSize: "13px",
-                    fontWeight: 700,
-                    color: "var(--ink)",
-                  }}
-                >
-                  Connected Recipient:{" "}
-                  <span
-                    style={{
-                      color: "#16a34a",
-                      fontFamily: "var(--font-mono, monospace)",
-                    }}
-                  >
-                    {savedDestination}
-                  </span>
-                </div>
-                <div style={{ fontSize: "11.5px", color: "var(--muted)" }}>
-                  Automated AI email triage and priority briefs are actively
-                  delivered to this number.
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => set_is_disconnect_wa_modal_open(true)}
-              disabled={isDisconnecting}
-              className="secondary-button danger-button"
-              style={{
-                fontSize: "12px",
-                height: "32px",
-                padding: "0 12px",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "5px",
-                margin: 0,
-              }}
-              title="Remove this WhatsApp number from receiving alerts"
-            >
-              <Trash2 size={13} />
-              <span>
-                {isDisconnecting ? "Disconnecting…" : "Disconnect Number"}
-              </span>
-            </button>
-          </div>
-        ) : (
-          <div
-            style={{
-              padding: "10px 14px",
-              borderRadius: "10px",
-              background: "rgba(80, 45, 85, 0.05)",
-              border: "1px solid var(--line)",
-              marginTop: "14px",
-              marginBottom: "16px",
-              fontSize: "12.5px",
-              color: "var(--muted)",
-            }}
-          >
-            ⚪ <strong>No active WhatsApp recipient configured.</strong> Enter
-            your number below to receive instant AI email summaries.
-          </div>
-        )}
-
-        {/* Number Input / Change Row */}
-        <div className="settings-row">
-          <div className="settings-row-label">
-            <strong>
-              {savedDestination
-                ? "Change Recipient Number"
-                : "Recipient Mobile Number"}
-            </strong>
-            <span>
-              Select country code and enter your WhatsApp mobile number
-            </span>
-          </div>
-          <div
-            className="settings-input-group"
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "8px",
-              alignItems: "center",
-              width: "100%",
-              maxWidth: "520px",
-            }}
-          >
-            {/* Country code selector */}
-            <select
-              aria-label="Country Code"
-              className="text-input"
-              onChange={(e) => setCountryCode(e.target.value)}
-              value={countryCode}
-              style={{
-                background: "var(--surface-muted)",
-                border: "1px solid var(--line)",
-                color: "var(--ink)",
-                borderRadius: "10px",
-                padding: "8px 10px",
-                fontSize: "14px",
-                height: "40px",
-                minWidth: "120px",
-                maxWidth: "140px",
-                cursor: "pointer",
-              }}
-            >
-              {COUNTRY_CODES.map((c) => (
-                <option key={c.code + c.label} value={c.code}>
-                  {c.flag} {c.code}
-                </option>
-              ))}
-            </select>
-
-            {/* Local phone number input */}
-            <input
-              aria-label="WhatsApp Phone Number"
-              className="text-input"
-              onChange={(e) =>
-                setPhoneNumber(e.target.value.replace(/\D/g, ""))
-              }
-              placeholder="9876543210"
-              style={{
-                background: "var(--surface-muted)",
-                border: "1px solid var(--line)",
-                color: "var(--ink)",
-                borderRadius: "10px",
-                padding: "8px 12px",
-                fontSize: "14px",
-                flex: "1 1 150px",
-                minWidth: "130px",
-                height: "40px",
-                minHeight: "40px",
-                boxSizing: "border-box",
-              }}
-              type="tel"
-              value={phoneNumber}
-            />
-
-            {/* Connect & Send Welcome Brief Button */}
-            <button
-              className="secondary-button"
-              disabled={isTestingWhatsApp || !phoneNumber.trim()}
-              onClick={handleTestWhatsApp}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "6px",
-                padding: "0 16px",
-                fontSize: "13px",
-                fontWeight: 600,
-                borderRadius: "10px",
-                height: "40px",
-                minHeight: "40px",
-                margin: 0,
-                cursor:
-                  isTestingWhatsApp || !phoneNumber.trim()
-                    ? "not-allowed"
-                    : "pointer",
-                boxSizing: "border-box",
-                flexShrink: 0,
-              }}
-              type="button"
-              title="Send Welcome Onboarding Brief to your WhatsApp and connect"
-            >
-              <Send size={13} />
-              <span>
-                {isTestingWhatsApp ? "Sending Brief…" : "Send Welcome Brief"}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* Display live formatted destination preview if filled */}
-        {fullWhatsappDestination && (
-          <div
-            style={{
-              marginTop: "-6px",
-              marginBottom: "12px",
-              fontSize: "12px",
-              color: "var(--muted)",
-            }}
-          >
-            Format:{" "}
-            <code style={{ color: "var(--brand-plum)", fontWeight: 600 }}>
-              {fullWhatsappDestination}
-            </code>
-          </div>
-        )}
-
-        {/* Test Result Message */}
-        {testResult && (
-          <div
-            style={{
-              padding: "10px 14px",
-              borderRadius: "8px",
-              fontSize: "13px",
-              background: testResult.success
-                ? "rgba(34, 197, 94, 0.1)"
-                : "rgba(239, 68, 68, 0.1)",
-              border: testResult.success
-                ? "1px solid rgba(34, 197, 94, 0.3)"
-                : "1px solid rgba(239, 68, 68, 0.3)",
-              color: testResult.success ? "#22c55e" : "#ef4444",
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              marginBottom: "14px",
-            }}
-          >
-            {testResult.success ? (
-              <CheckCircle2 size={15} />
-            ) : (
-              <AlertCircle size={15} />
-            )}
-            <span>{testResult.message}</span>
-          </div>
-        )}
-
-        {/* Automated WhatsApp Onboarding & Daily Intelligence Guide */}
-        <div
-          style={{
-            marginTop: "16px",
-            padding: "16px 18px",
-            borderRadius: "12px",
-            background:
-              "linear-gradient(135deg, rgba(80, 45, 85, 0.06) 0%, rgba(147, 80, 115, 0.03) 100%)",
-            border: "1px solid var(--line)",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              marginBottom: "8px",
-            }}
-          >
-            <Sparkles size={16} style={{ color: "var(--brand-plum)" }} />
-            <strong style={{ fontSize: "13px", color: "var(--ink)" }}>
-              Zero-Friction WhatsApp Onboarding & Daily Sync
-            </strong>
-          </div>
-          <p
-            style={{
-              fontSize: "12px",
-              color: "var(--muted)",
-              margin: "0 0 10px 0",
-              lineHeight: 1.5,
-            }}
-          >
-            Strike delivers AI email triage directly to your WhatsApp using
-            official Meta Utility Templates — no manual &quot;Hi&quot; messages
-            needed.
-          </p>
-          <ol
-            style={{
-              margin: 0,
-              paddingLeft: "18px",
-              fontSize: "12.5px",
-              color: "var(--ink)",
-              lineHeight: 1.6,
-            }}
-          >
-            <li style={{ marginBottom: "6px" }}>
-              <strong>Enter your number:</strong> Select your country code and
-              enter your WhatsApp mobile number above.
-            </li>
-            <li style={{ marginBottom: "6px" }}>
-              <strong>Send Welcome Brief:</strong> Click{" "}
-              <strong>&quot;Send Welcome Brief&quot;</strong> to receive an
-              interactive walkthrough message directly on WhatsApp with
-              quick-reply action buttons.
-            </li>
-            <li>
-              <strong>Daily 7:00 AM Briefing:</strong> Strike automatically
-              delivers your morning inbox intelligence every day at 7:00 AM with
-              one-tap actions to keep your briefing stream active.
-            </li>
-          </ol>
-        </div>
-      </div>
-
-      {/* Notifications */}
-      <div className="panel settings-section" id="settings-notifications">
-        <div className="settings-section-header">
-          <Shield size={18} />
-          <h2>Notifications</h2>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-label">
-            <strong>Important emails</strong>
-            <span>Get notified when an email is flagged as important</span>
-          </div>
-          <label className="settings-toggle">
-            <input
-              aria-label="Notify me about important emails"
-              checked={notifyImportant}
-              onChange={(e) => setNotifyImportant(e.target.checked)}
-              type="checkbox"
-            />
-            <span className="settings-toggle-slider" />
-          </label>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-label">
-            <strong>Processing failures</strong>
-            <span>Get notified when a processing job fails</span>
-          </div>
-          <label className="settings-toggle">
-            <input
-              aria-label="Notify me about processing failures"
-              checked={notifyFailures}
-              onChange={(e) => setNotifyFailures(e.target.checked)}
-              type="checkbox"
-            />
-            <span className="settings-toggle-slider" />
-          </label>
-        </div>
-      </div>
-
-      {/* Save Button */}
-      <div className={`settings-save-row ${ui.saveDock}`}>
-        <div>
-          <strong>Your workspace, your way.</strong>
-          <span>
-            Save to apply your processing and notification preferences.
-          </span>
-        </div>
-        <button
           className="primary-button"
-          disabled={isSaving}
-          onClick={handleSave}
-          type="button"
+          disabled={saving}
+          onClick={() => void handleSaveAll()}
+          style={{ padding: "9px 18px", borderRadius: 9, fontSize: "0.85rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 7 }}
         >
-          {isSaving ? "Saving…" : saveSuccess ? "✓ Saved" : "Save preferences"}
+          <CheckCircle2 size={15} />
+          <span>{saving ? "Saving…" : "Save Preferences"}</span>
         </button>
       </div>
 
-      {/* Danger Zone */}
-      <div className="panel settings-section settings-danger-section">
-        <div className="settings-section-header">
-          <Trash2 size={18} />
-          <h2>Danger Zone</h2>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-label">
-            <strong>Sign out</strong>
-            <span>Sign out of your Strike workspace</span>
-          </div>
-          <button
-            className="secondary-button danger-button"
-            disabled={isSigningOut}
-            onClick={() => set_is_sign_out_modal_open(true)}
-            type="button"
-          >
-            <LogOut size={14} />
-            <span>{isSigningOut ? "Signing out…" : "Sign out"}</span>
+      {feedback && (
+        <div
+          style={{
+            padding: "11px 14px",
+            borderRadius: 10,
+            fontSize: "0.84rem",
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            background: feedback.kind === "ok" ? "var(--priority-surface)" : "rgba(194, 84, 74, 0.12)",
+            border: `1px solid ${feedback.kind === "ok" ? "var(--priority-line)" : "rgba(194, 84, 74, 0.35)"}`,
+            color: feedback.kind === "ok" ? "var(--ink)" : "#b83b31",
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            {feedback.kind === "ok" ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+            {feedback.text}
+          </span>
+          <button type="button" onClick={() => setFeedback(null)} style={{ background: "transparent", border: 0, color: "inherit" }}>
+            <X size={14} />
           </button>
         </div>
+      )}
+
+      <div className="wr-split">
+        {/* LEFT COLUMN: Controls & Rules */}
+        <div className="wr-left">
+          {/* 1. WhatsApp Delivery Setup */}
+          <section className="wr-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                  <MessageCircle size={16} /> WhatsApp Number
+                </h2>
+                <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                  Where Strike sends your instant email summaries
+                </p>
+              </div>
+              <span
+                style={{
+                  fontSize: "0.72rem",
+                  fontWeight: 700,
+                  padding: "3px 10px",
+                  borderRadius: 999,
+                  background: savedDestination && isWindowOpen ? "var(--tint-rose-bg)" : "var(--tint-peach-bg)",
+                  color: savedDestination && isWindowOpen ? "var(--success)" : "var(--warning)",
+                }}
+              >
+                {!savedDestination ? "Not Connected" : isWindowOpen ? "24h Window Open" : "Reply on WhatsApp to Activate"}
+              </span>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "155px 1fr", gap: 10 }}>
+              <select className="wr-select" value={countryCode} onChange={(e) => setCountryCode(e.target.value)} aria-label="Country code">
+                {COUNTRY_CODES.map((c) => (
+                  <option key={c.code} value={c.code}>{c.label}</option>
+                ))}
+              </select>
+              <input
+                type="tel"
+                className="wr-input"
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, ""))}
+                placeholder="9876543210"
+              />
+            </div>
+
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={testingWa || !phoneNumber.trim()}
+                onClick={() => void handleTestWhatsApp()}
+                style={{ padding: "8px 13px", borderRadius: 8, fontSize: "0.8rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <Send size={13} />
+                <span>{testingWa ? "Sending test…" : "Send Test WhatsApp"}</span>
+              </button>
+              {savedDestination && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setDisconnectModalOpen(true)}
+                  style={{ padding: "8px 13px", borderRadius: 8, fontSize: "0.8rem", fontWeight: 650, color: "#b83b31", display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <Trash2 size={13} /> Disconnect
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* 2. Master Feature Switches */}
+          <section className="wr-card">
+            <div>
+              <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <ShieldCheck size={16} /> Smart Automation Switches
+              </h2>
+              <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                Turn any feature on or off anytime — changes apply immediately to new emails.
+              </p>
+            </div>
+
+            {(
+              [
+                {
+                  key: "use_ai" as const,
+                  label: "Smart Summaries",
+                  sub: "Automatically read important emails and write crisp summaries & action items.",
+                  val: controls.use_ai,
+                },
+                {
+                  key: "send_whatsapp" as const,
+                  label: "WhatsApp Alerts",
+                  sub: "Deliver important updates straight to your WhatsApp chat.",
+                  val: controls.send_whatsapp,
+                },
+                {
+                  key: "filter_unwanted" as const,
+                  label: "Auto-Hide Spam & Promotions",
+                  sub: "Skip marketing newsletters and bulk promos for free so they never count in your limit.",
+                  val: controls.filter_unwanted,
+                },
+              ]
+            ).map((item) => (
+              <div
+                key={item.key}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "12px 14px",
+                  borderRadius: 10,
+                  background: "var(--surface-muted)",
+                }}
+              >
+                <div>
+                  <strong style={{ display: "block", fontSize: "0.86rem", color: "var(--ink)" }}>{item.label}</strong>
+                  <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>{item.sub}</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={item.val}
+                  data-on={String(item.val)}
+                  className="wr-switch"
+                  onClick={() =>
+                    setSwitchConfirm({
+                      key: item.key,
+                      nextVal: !item.val,
+                      title: `${!item.val ? "Turn on" : "Turn off"} ${item.label}?`,
+                      description: !item.val
+                        ? `Enable ${item.label.toLowerCase()} for incoming emails?`
+                        : `Pause ${item.label.toLowerCase()}? Your existing synced emails will stay untouched.`,
+                    })
+                  }
+                >
+                  <span className="wr-switch-dot" />
+                </button>
+              </div>
+            ))}
+          </section>
+
+          {/* 3. Alert Style & Sensitivity */}
+          <section className="wr-card">
+            <div>
+              <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <Sliders size={16} /> Alert Style &amp; Sensitivity
+              </h2>
+              <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                Choose how detailed your summaries are and which emails trigger a ping.
+              </p>
+            </div>
+
+            <div>
+              <div style={{ fontSize: "0.8rem", fontWeight: 650, color: "var(--ink)", marginBottom: 7 }}>Summary Length</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                {(
+                  [
+                    ["brief", "Brief (1 line)"],
+                    ["standard", "Standard (2–3 lines)"],
+                    ["detailed", "Detailed"],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button key={k} type="button" className="wr-pill-btn" data-active={String(summaryStyle === k)} onClick={() => setSummaryStyle(k)}>
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: "0.8rem", fontWeight: 650, color: "var(--ink)", marginBottom: 7 }}>Alert Sensitivity</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                {(
+                  [
+                    [0.45, "More Alerts"],
+                    [0.65, "Balanced (Recommended)"],
+                    [0.82, "Urgent Only"],
+                  ] as Array<[number, string]>
+                ).map(([val, lbl]) => {
+                  const active = Math.abs(importanceThreshold - val) < 0.09;
+                  return (
+                    <button key={lbl} type="button" className="wr-pill-btn" data-active={String(active)} onClick={() => setImportanceThreshold(val)}>
+                      {lbl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+              <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderRadius: 10, background: "var(--surface-muted)", fontSize: "0.82rem", fontWeight: 600 }}>
+                <span>Include Action Items</span>
+                <input type="checkbox" checked={includeActionItems} onChange={(e) => setIncludeActionItems(e.target.checked)} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderRadius: 10, background: "var(--surface-muted)", fontSize: "0.82rem", fontWeight: 600 }}>
+                <span>Show Gmail Labels</span>
+                <input type="checkbox" checked={includeGmailLabels} onChange={(e) => setIncludeGmailLabels(e.target.checked)} />
+              </label>
+            </div>
+          </section>
+
+          {/* 4. Quiet Hours (DND) & Morning Briefing */}
+          <section className="wr-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                  <Moon size={16} /> Quiet Hours &amp; Morning Briefing
+                </h2>
+                <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                  Hold non-urgent WhatsApp alerts overnight and receive a morning catch-up.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={quietEnabled}
+                data-on={String(quietEnabled)}
+                className="wr-switch"
+                onClick={() => setQuietEnabled((v) => !v)}
+              >
+                <span className="wr-switch-dot" />
+              </button>
+            </div>
+
+            {quietEnabled && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 10 }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 650, color: "var(--muted)", marginBottom: 4 }}>Quiet Starts</label>
+                  <input type="time" className="wr-input" value={quietStart} onChange={(e) => setQuietStart(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 650, color: "var(--muted)", marginBottom: 4 }}>Quiet Ends</label>
+                  <input type="time" className="wr-input" value={quietEnd} onChange={(e) => setQuietEnd(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 650, color: "var(--muted)", marginBottom: 4 }}>Morning Briefing</label>
+                  <input type="time" className="wr-input" value={briefingTime} onChange={(e) => setBriefingTime(e.target.value)} />
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 5. VIP Senders, Ignored Words & Personal Guidance */}
+          <section className="wr-card">
+            <div>
+              <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <Sparkles size={16} /> VIP Senders &amp; Ignored Words
+              </h2>
+              <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                Tell Strike who should always get through and what topics to silently skip.
+              </p>
+            </div>
+
+            {/* VIP Senders */}
+            <div>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem", fontWeight: 650, marginBottom: 6 }}>
+                <Star size={13} /> Important Senders (VIP)
+              </label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  className="wr-input"
+                  value={vipInput}
+                  onChange={(e) => setVipInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addVip(); } }}
+                  placeholder="boss@company.com or clientdomain.com"
+                />
+                <button type="button" className="secondary-button" onClick={addVip} style={{ padding: "0 14px", borderRadius: 9, flexShrink: 0 }}>
+                  <Plus size={15} />
+                </button>
+              </div>
+              {vipSenders.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                  {vipSenders.map((v) => (
+                    <span key={v} className="wr-tag">
+                      {v}
+                      <button type="button" onClick={() => setVipSenders((prev) => prev.filter((x) => x !== v))} style={{ border: 0, background: "transparent", color: "inherit", padding: 0 }}>
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Ignored Words */}
+            <div>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem", fontWeight: 650, marginBottom: 6 }}>
+                <Tag size={13} /> Ignored Senders or Words
+              </label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  className="wr-input"
+                  value={ignoreInput}
+                  onChange={(e) => setIgnoreInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addIgnore(); } }}
+                  placeholder="newsletter, webinar, digest"
+                />
+                <button type="button" className="secondary-button" onClick={addIgnore} style={{ padding: "0 14px", borderRadius: 9, flexShrink: 0 }}>
+                  <Plus size={15} />
+                </button>
+              </div>
+              {ignoreKeywords.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                  {ignoreKeywords.map((k) => (
+                    <span key={k} className="wr-tag" style={{ background: "var(--surface-muted)", color: "var(--ink)" }}>
+                      {k}
+                      <button type="button" onClick={() => setIgnoreKeywords((prev) => prev.filter((x) => x !== k))} style={{ border: 0, background: "transparent", color: "inherit", padding: 0 }}>
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Custom Plain-English Instructions */}
+            <div>
+              <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 650, marginBottom: 6 }}>
+                Personal Priority Note (Optional)
+              </label>
+              <textarea
+                className="wr-textarea"
+                rows={3}
+                value={customInstructions}
+                onChange={(e) => setCustomInstructions(e.target.value)}
+                placeholder="Example: Always notify me about client invoices, bank transfers, and interview invites. Ignore job newsletters."
+              />
+            </div>
+          </section>
+        </div>
+
+        {/* RIGHT COLUMN: Live Interactive WhatsApp Alert Preview */}
+        <aside className="wr-right" aria-label="Live WhatsApp alert preview">
+          <div className="wr-card" style={{ padding: 0, overflow: "hidden" }}>
+            <div style={{ padding: "14px 18px", background: "#1e2821", color: "#f2f6ec", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#d6f58a", color: "#1e2821", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 13 }}>
+                  ⚡
+                </div>
+                <div>
+                  <strong style={{ display: "block", fontSize: "0.86rem" }}>Strike Alerts</strong>
+                  <span style={{ fontSize: "0.72rem", color: "#b4c0a7" }}>Live WhatsApp Preview</span>
+                </div>
+              </div>
+              <span style={{ fontSize: "0.7rem", padding: "3px 8px", borderRadius: 999, background: "rgba(214,245,138,0.16)", color: "#d6f58a", fontWeight: 700 }}>
+                {summaryStyle}
+              </span>
+            </div>
+
+            <div style={{ padding: 18, background: "var(--surface-muted)" }}>
+              <div
+                style={{
+                  background: "var(--surface)",
+                  border: "1px solid var(--line)",
+                  borderRadius: "4px 14px 14px 14px",
+                  padding: "14px 16px",
+                  fontSize: "0.82rem",
+                  lineHeight: 1.55,
+                  color: "var(--ink)",
+                  boxShadow: "0 4px 14px rgba(0,0,0,0.05)",
+                }}
+              >
+                <div style={{ fontWeight: 750, marginBottom: 8 }}>⚡ [IMPORTANT EMAIL]</div>
+                <div><strong>From:</strong> Aarav Mehta &lt;aarav@horizon.in&gt;</div>
+                <div><strong>Subject:</strong> Q3 Design Approval &amp; Invoice Request</div>
+                {includeGmailLabels && <div><strong>Labels:</strong> INBOX, IMPORTANT</div>}
+                <div style={{ marginTop: 10 }}>
+                  <strong>Summary:</strong>
+                  <div style={{ marginTop: 2, color: "var(--muted)" }}>{previewSummary}</div>
+                </div>
+                {includeActionItems && (
+                  <div style={{ marginTop: 10 }}>
+                    <strong>Action Items:</strong>
+                    <div style={{ marginTop: 2 }}>• Send final GST invoice <em>(Due: Friday 5 PM)</em></div>
+                  </div>
+                )}
+                <div style={{ marginTop: 10, fontSize: "0.74rem", color: "var(--muted)", display: "flex", justifyContent: "space-between" }}>
+                  <span>Strike Email Intelligence</span>
+                  <span>10:42 AM ✓✓</span>
+                </div>
+              </div>
+
+              {quietEnabled && (
+                <div style={{ marginTop: 12, padding: "9px 12px", borderRadius: 9, background: "var(--surface)", border: "1px solid var(--line)", fontSize: "0.76rem", color: "var(--muted)", display: "flex", alignItems: "center", gap: 7 }}>
+                  <Clock size={13} />
+                  <span>
+                    Quiet Hours active <strong>{quietStart} – {quietEnd}</strong> · Morning briefing at <strong>{briefingTime}</strong>
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
       </div>
 
-      {/* Sign Out Confirmation Modal */}
+      {/* Confirm Switch Modal */}
       <ConfirmModal
-        isOpen={is_sign_out_modal_open}
-        title="Sign out of Strike?"
-        description="Are you sure you want to sign out? You will be returned to the landing page and will need to sign in again to access your workspace."
-        confirmLabel="Yes"
-        cancelLabel="No"
-        isDestructive={true}
-        isLoading={isSigningOut}
-        icon={<LogOut size={20} />}
-        onConfirm={handleSignOut}
-        onClose={() => set_is_sign_out_modal_open(false)}
+        isOpen={Boolean(switchConfirm)}
+        title={switchConfirm?.title || "Confirm change"}
+        description={switchConfirm?.description || ""}
+        confirmLabel="Confirm"
+        cancelLabel="Cancel"
+        isLoading={switchSaving}
+        onConfirm={() => void applyMasterSwitch()}
+        onClose={() => setSwitchConfirm(null)}
       />
 
-      {/* Disconnect WhatsApp Confirmation Modal */}
+      {/* Confirm Disconnect WhatsApp Modal */}
       <ConfirmModal
-        isOpen={is_disconnect_wa_modal_open}
-        title="Disconnect WhatsApp?"
-        description="Are you sure you want to disconnect this WhatsApp number? Automated AI email triage and priority briefs will stop being delivered to your phone."
-        confirmLabel="Yes"
-        cancelLabel="No"
+        isOpen={disconnectModalOpen}
+        title="Disconnect WhatsApp number?"
+        description={`Stop sending email alerts to ${savedDestination}? You can reconnect a number anytime.`}
+        confirmLabel="Disconnect"
+        cancelLabel="Cancel"
         isDestructive={true}
-        isLoading={isDisconnecting}
-        icon={<Trash2 size={20} />}
-        onConfirm={async () => {
-          await handleDisconnectWhatsApp();
-          set_is_disconnect_wa_modal_open(false);
-        }}
-        onClose={() => set_is_disconnect_wa_modal_open(false)}
+        isLoading={disconnectingWa}
+        onConfirm={() => void handleDisconnectWhatsApp()}
+        onClose={() => setDisconnectModalOpen(false)}
       />
     </div>
   );

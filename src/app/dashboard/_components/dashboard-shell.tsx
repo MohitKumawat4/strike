@@ -13,29 +13,25 @@ import { useTheme } from "@/app/theme-provider";
 import {
   AlertCircle,
   ArrowRight,
-  BarChart2,
   Bell,
+  Blocks,
   CheckCircle2,
   Compass,
   ExternalLink,
-  FileText,
-  Flame,
   Inbox,
   LayoutDashboard,
   LogOut,
   Mail,
   Menu,
+  MessageCircle,
   Moon,
   Plus,
   Search,
   Settings2,
-  ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Sun,
-  Tag,
+  User,
   X,
-  MessageCircle,
 } from "lucide-react";
 
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
@@ -43,12 +39,14 @@ import { MessageDetailDrawer } from "./message-detail-drawer";
 import { ConfirmModal } from "./confirm-modal";
 import { TopNoticeStrip } from "@/app/_components/top-notice-strip";
 
-/* Single-purpose V2 Client Dashboard tabs (no duplication, no dev-only tabs) */
+/* Single-purpose V2 Client Dashboard tabs (6 focused tabs + Header Updates Drawer) */
 import { HomeStatusTab } from "./tabs/home-status-tab";
 import { EmailsBrowserTab } from "./tabs/emails-browser-tab";
+import { MiniAppsTab } from "./tabs/templates-tab";
 import { NotificationsTab } from "./tabs/notifications-tab";
 import { AccountsTab } from "./tabs/accounts-tab";
 import { SettingsTab } from "./tabs/settings-tab";
+import { AccountPlanTab } from "./tabs/overview-tab";
 
 const dashboardFont = localFont({ src: "../../_fonts/geist-latin.woff2", display: "swap", variable: "--font-dashboard" });
 
@@ -121,19 +119,36 @@ export type UserSettings = {
   whatsapp_destination?: string | null;
   custom_priority_rules?: CustomPriorityRules;
   disable_processing?: boolean;
+  window_status?: "OPEN" | "CLOSED";
+  window_expires_at?: string | null;
+  summary_style?: "brief" | "standard" | "detailed";
+  include_action_items?: boolean;
+  include_gmail_labels?: boolean;
+  quiet_hours?: {
+    enabled: boolean;
+    start: string;
+    end: string;
+    briefing_time: string;
+  };
+  mini_app_interests?: string[];
 };
 
-/* Single-purpose V2 Client Dashboard tabs */
-type TabKey = "overview" | "messages" | "notifications" | "accounts" | "settings";
+/* 6 Focused Client Dashboard Tabs (App Inbox lives in the Header Bell Drawer) */
+type TabKey = "overview" | "messages" | "mini_apps" | "settings" | "accounts" | "account";
 
-/* Clean, non-overlapping sidebar navigation (Error Logs & Templates removed from client UI) */
-const NAV_ITEMS: { key: TabKey; label: string; icon: typeof Inbox; count?: boolean }[] = [
+const WORKSPACE_NAV_ITEMS: { key: TabKey; label: string; icon: typeof Inbox; count?: boolean; pill?: string }[] = [
   { key: "overview", label: "Home", icon: LayoutDashboard },
   { key: "messages", label: "Emails", icon: Inbox, count: true },
-  { key: "notifications", label: "App Inbox", icon: Bell },
-  { key: "accounts", label: "Mailboxes", icon: Mail },
-  { key: "settings", label: "Controls & Account", icon: Settings2 },
+  { key: "mini_apps", label: "Mini Apps", icon: Blocks, pill: "Soon" },
 ];
+
+const SETUP_NAV_ITEMS: { key: TabKey; label: string; icon: typeof Inbox; count?: boolean; pill?: string }[] = [
+  { key: "settings", label: "WhatsApp & Rules", icon: Settings2 },
+  { key: "accounts", label: "Mailboxes", icon: Mail },
+  { key: "account", label: "Account & Plan", icon: User },
+];
+
+const ALL_NAV_ITEMS = [...WORKSPACE_NAV_ITEMS, ...SETUP_NAV_ITEMS];
 
 /* ——————————————————————————————————————————————
  * Global Search Modal / Command Palette Component
@@ -202,11 +217,12 @@ const NAVIGATION_TABS_LIST: Array<{
   subtitle: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { key: "overview", title: "Home", subtitle: "7-day trial status, Smart Summary credits & WhatsApp balance", icon: LayoutDashboard },
+  { key: "overview", title: "Home", subtitle: "7-day free trial status, processed email allowance & quick switches", icon: LayoutDashboard },
   { key: "messages", title: "Your Emails", subtitle: "Browse, search & filter synced emails from any date", icon: Inbox },
-  { key: "notifications", title: "App Inbox", subtitle: "Updates, maintenance notices & plan reminders from Strike", icon: Bell },
+  { key: "mini_apps", title: "Mini Apps", subtitle: "Upcoming Bill Radar, Travel Tracker, OTP Vault & Reply Drafts", icon: Blocks },
+  { key: "settings", title: "WhatsApp & Rules", subtitle: "WhatsApp number, Quiet Hours, Summary style & VIP senders", icon: Settings2 },
   { key: "accounts", title: "Connected Mailboxes", subtitle: "Add, sync, or disconnect your Gmail accounts", icon: Mail },
-  { key: "settings", title: "Controls & Account", subtitle: "WhatsApp setup, Smart Summary switches & VIP senders", icon: Settings2 },
+  { key: "account", title: "Account & Plan", subtitle: "Profile, 7-day trial, appearance, password & sign out", icon: User },
 ];
 
 const STATIC_PAGES_LIST = [
@@ -281,7 +297,7 @@ function GlobalSearchModal({
         id: "action-connect",
         type: "action" as const,
         title: "Connect New Gmail Account",
-        subtitle: "Authorize Google OAuth inbox access",
+        subtitle: "Add another Gmail inbox to Strike",
         icon: Plus,
         action: onConnectGmail,
       },
@@ -296,8 +312,8 @@ function GlobalSearchModal({
       {
         id: "action-priority-rules",
         type: "action" as const,
-        title: "Configure Custom AI Priority Rules",
-        subtitle: "Set VIP senders & ignore keywords in Settings",
+        title: "Customize VIP Senders & Rules",
+        subtitle: "Set important senders, ignored words & Quiet Hours",
         icon: Sparkles,
         action: () => onNavigateToTab("settings"),
       },
@@ -638,6 +654,7 @@ function GlobalSearchModal({
  * —————————————————————————————————————————————— */
 type DashboardShellProps = {
   email: string;
+  fullName?: string;
   accounts?: ConnectedAccount[];
   receivedCount?: number;
   importantCount?: number;
@@ -657,11 +674,12 @@ type DashboardShellProps = {
 
 export function DashboardShell({
   email,
+  fullName = "",
   accounts = [],
   receivedCount = 0,
-  importantCount = 0,
+  importantCount: _importantCount = 0,
   messages = [],
-  processingJobs = [],
+  processingJobs: _processingJobs = [],
   userSettings = null,
   initialTab = "overview",
   counts,
@@ -673,6 +691,7 @@ export function DashboardShell({
   /* Active sidebar tab — defaults to Home (overview) */
   const [activeTab, setActiveTab] = useState<TabKey>(initialTab);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [isUpdatesOpen, setIsUpdatesOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [is_sign_out_modal_open, set_is_sign_out_modal_open] = useState(false);
   const [banner, setBanner] = useState<{ type: "error" | "success"; text: string } | null>(null);
@@ -885,6 +904,16 @@ export function DashboardShell({
     };
   }, []);
 
+  const safeCounts: DashboardCounts = counts || {
+    received: receivedCount,
+    triaged: 0,
+    important: 0,
+    delivered: 0,
+    filtered: 0,
+    failed: 0,
+    delivery_attention: 0,
+  };
+
   /* Render the active single-purpose tab content */
   function renderTabContent() {
     switch (activeTab) {
@@ -892,11 +921,16 @@ export function DashboardShell({
         return (
           <HomeStatusTab
             email={email}
+            fullName={fullName}
             accounts={accounts}
-            receivedCount={receivedCount}
-            unreadNotifications={unreadNotifications}
+            messages={messages}
+            counts={safeCounts}
             userSettings={currentUserSettings}
+            onUpdateUserSettings={(updates) =>
+              setCurrentUserSettings((prev) => ({ ...(prev || {}), ...updates }))
+            }
             onNavigate={(tab) => handleTabSelect(tab)}
+            onSelectMessage={setSelectedGlobalMessage}
             onConnectGmail={handleConnectGmail}
           />
         );
@@ -904,29 +938,43 @@ export function DashboardShell({
         return (
           <EmailsBrowserTab
             accounts={accounts}
-            onSelectMessage={setSelectedGlobalMessage}
+            userSettings={currentUserSettings}
+            onUpdateUserSettings={(updates) =>
+              setCurrentUserSettings((prev) => ({ ...(prev || {}), ...updates }))
+            }
+            onSelectMessageMobile={setSelectedGlobalMessage}
             onConnectGmail={handleConnectGmail}
           />
         );
-      case "notifications":
-        return <NotificationsTab onUnreadChange={setUnreadNotifications} />;
-      case "accounts":
+      case "mini_apps":
         return (
-          <AccountsTab
-            accounts={accounts}
-            email={email}
-            onConnectGmail={handleConnectGmail}
+          <MiniAppsTab
+            userSettings={currentUserSettings}
+            onUpdateUserSettings={(updates) =>
+              setCurrentUserSettings((prev) => ({ ...(prev || {}), ...updates }))
+            }
           />
         );
       case "settings":
         return (
           <SettingsTab
-            onOpenProcessing={() => handleTabSelect("overview")}
             email={email}
             userSettings={currentUserSettings}
-            onUpdateUserSettings={(updates) => setCurrentUserSettings((previous) => ({ ...previous, ...updates }))}
+            onUpdateUserSettings={(updates) =>
+              setCurrentUserSettings((prev) => ({ ...(prev || {}), ...updates }))
+            }
           />
         );
+      case "accounts":
+        return (
+          <AccountsTab
+            accounts={accounts}
+            messages={messages}
+            onConnectGmail={handleConnectGmail}
+          />
+        );
+      case "account":
+        return <AccountPlanTab email={email} initialFullName={fullName || email.split("@")[0]} />;
       default:
         return null;
     }
@@ -954,7 +1002,7 @@ export function DashboardShell({
           </button>
 
           <div className={styles.mobileBrand}><DashboardBrand /></div>
-          <div className={styles.breadcrumb}><span>Workspace</span><span>/</span><strong>{NAV_ITEMS.find((item) => item.key === activeTab)?.label ?? "Error logs"}</strong></div>
+          <div className={styles.breadcrumb}><span>Strike</span><span>/</span><strong>{ALL_NAV_ITEMS.find((item) => item.key === activeTab)?.label ?? "Home"}</strong></div>
         </div>
 
         {/* Center: Global Search Bar & Command Palette */}
@@ -963,7 +1011,7 @@ export function DashboardShell({
             type="button"
             className="search-box"
             onClick={() => setIsSearchOpen(true)}
-            aria-label="Search email intelligence, tabs, and commands"
+            aria-label="Search emails, tabs, and VIP rules"
           >
             <Search size={15} aria-hidden="true" />
             <span className="search-placeholder">
@@ -976,6 +1024,43 @@ export function DashboardShell({
         {/* Right: Actions */}
         <div className="header-actions">
           <button
+            type="button"
+            onClick={() => handleTabSelect("settings")}
+            title={currentUserSettings?.whatsapp_destination ? `WhatsApp: ${currentUserSettings.whatsapp_destination}` : "Set up WhatsApp alerts"}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "5px 10px",
+              borderRadius: 999,
+              border: "1px solid var(--line)",
+              background: "var(--surface)",
+              color: "var(--ink)",
+              fontSize: "0.74rem",
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background:
+                  currentUserSettings?.whatsapp_destination && currentUserSettings?.window_status === "OPEN"
+                    ? "#547e40"
+                    : "#c99244",
+              }}
+            />
+            <span>
+              {currentUserSettings?.whatsapp_destination
+                ? currentUserSettings?.window_status === "OPEN"
+                  ? "WhatsApp Live"
+                  : "WhatsApp Standby"
+                : "Add WhatsApp"}
+            </span>
+          </button>
+          <button
             aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             className="icon-button theme-toggle"
             onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
@@ -985,16 +1070,24 @@ export function DashboardShell({
             {resolvedTheme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
           </button>
           <button
-            aria-label="Open App Inbox"
+            aria-label="Open updates from Strike"
             className="icon-button"
-            onClick={() => handleTabSelect("notifications")}
-            title="App Inbox"
+            onClick={() => setIsUpdatesOpen(true)}
+            title="Updates from Strike"
             type="button"
           >
             <Bell size={18} />
             {unreadNotifications > 0 && <span className="notification-dot" />}
           </button>
-          <span className="header-avatar" title={email}>{initials}</span>
+          <button
+            type="button"
+            className="header-avatar"
+            onClick={() => handleTabSelect("account")}
+            title={email}
+            style={{ cursor: "pointer" }}
+          >
+            {initials}
+          </button>
         </div>
       </header>
 
@@ -1007,9 +1100,9 @@ export function DashboardShell({
           <div className={styles.sidebarIntro}>
             <DashboardBrand />
           </div>
-          <p className={styles.navLabel}>YOUR DAILY SPACE</p>
-          <nav aria-label="Dashboard navigation" className="sidebar-nav">
-            {NAV_ITEMS.map((item) => {
+          <p className={styles.navLabel}>WORKSPACE</p>
+          <nav aria-label="Workspace navigation" className="sidebar-nav">
+            {WORKSPACE_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -1021,23 +1114,39 @@ export function DashboardShell({
                 >
                   <Icon size={18} />
                   <span>{item.label}</span>
-                  {/* Show message count badge on Messages tab */}
-                  {item.count && (
-                    <span className="nav-count">{receivedCount}</span>
-                  )}
+                  {item.count && <span className="nav-count">{receivedCount}</span>}
+                  {item.pill && <span className="nav-count">{item.pill}</span>}
                 </button>
               );
             })}
           </nav>
 
-          {/* Sidebar Footer with Legal & User Profile */}
+          <p className={styles.navLabel} style={{ marginTop: 22 }}>AUTOMATION &amp; ACCOUNT</p>
+          <nav aria-label="Automation and account navigation" className="sidebar-nav">
+            {SETUP_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  className={`nav-item ${activeTab === item.key ? "active" : ""}`}
+                  aria-current={activeTab === item.key ? "page" : undefined}
+                  key={item.key}
+                  onClick={() => handleTabSelect(item.key)}
+                  type="button"
+                >
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Sidebar Footer with Connected Mailboxes & User Profile */}
           <div className={styles.sidebarConnection}><Mail size={16} /><div><strong>{accounts.length} connected mailbox{accounts.length !== 1 ? "es" : ""}</strong><small>Your inbox, in the loop.</small></div><span /></div>
           <div className="sidebar-footer">
-            
             <div className="sidebar-user-row">
               <span className="sidebar-user-avatar">{initials}</span>
               <div className="sidebar-user-info">
-                <span className="sidebar-user-name">{email ? email.split("@")[0] : "User"}</span>
+                <span className="sidebar-user-name">{fullName || (email ? email.split("@")[0] : "User")}</span>
                 <span className="sidebar-user-email">{email}</span>
               </div>
               <button
@@ -1054,21 +1163,29 @@ export function DashboardShell({
           </div>
         </aside>
 
-        {/* Mobile navigation retains the same destinations and account actions. */}
+        {/* Mobile navigation retains the exact same 6 tabs and account actions. */}
         {isMobileNavOpen && (
           <div className="mobile-nav-overlay" onClick={() => setIsMobileNavOpen(false)}>
             <div id="dashboard-mobile-navigation" ref={mobileNavRef} role="dialog" aria-modal="true" aria-label="Dashboard navigation" className={`mobile-nav-drawer ${styles.sidebarSurface}`} onClick={(e) => e.stopPropagation()}>
               <div className={styles.mobileDrawerHeading}><DashboardBrand /><button type="button" onClick={() => setIsMobileNavOpen(false)} className="icon-button" aria-label="Close drawer"><X size={20} /></button></div>
-              <p className={styles.navLabel}>YOUR DAILY SPACE</p>
-              <nav className="sidebar-nav" aria-label="Mobile dashboard navigation">
-                {NAV_ITEMS.map((item) => {
+              <p className={styles.navLabel}>WORKSPACE</p>
+              <nav className="sidebar-nav" aria-label="Mobile workspace navigation">
+                {WORKSPACE_NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.key;
-                  return <button key={item.key} type="button" onClick={() => handleTabSelect(item.key)} className={`nav-item ${isActive ? "active" : ""}`} aria-current={isActive ? "page" : undefined}><Icon size={18} /><span>{item.label}</span>{item.count && <span className="nav-count">{receivedCount}</span>}</button>;
+                  return <button key={item.key} type="button" onClick={() => handleTabSelect(item.key)} className={`nav-item ${isActive ? "active" : ""}`} aria-current={isActive ? "page" : undefined}><Icon size={18} /><span>{item.label}</span>{item.count && <span className="nav-count">{receivedCount}</span>}{item.pill && <span className="nav-count">{item.pill}</span>}</button>;
+                })}
+              </nav>
+              <p className={styles.navLabel} style={{ marginTop: 18 }}>AUTOMATION &amp; ACCOUNT</p>
+              <nav className="sidebar-nav" aria-label="Mobile account navigation">
+                {SETUP_NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.key;
+                  return <button key={item.key} type="button" onClick={() => handleTabSelect(item.key)} className={`nav-item ${isActive ? "active" : ""}`} aria-current={isActive ? "page" : undefined}><Icon size={18} /><span>{item.label}</span></button>;
                 })}
               </nav>
               <div className="sidebar-footer">
-                <div className="sidebar-user-row"><span className="sidebar-user-avatar">{initials}</span><div className="sidebar-user-info"><span className="sidebar-user-name">{email ? email.split("@")[0] : "User"}</span><span className="sidebar-user-email">{email}</span></div><button type="button" onClick={() => set_is_sign_out_modal_open(true)} disabled={isSigningOut} className="sidebar-signout-btn" title="Sign out" aria-label="Sign out"><LogOut size={16} /></button></div>
+                <div className="sidebar-user-row"><span className="sidebar-user-avatar">{initials}</span><div className="sidebar-user-info"><span className="sidebar-user-name">{fullName || (email ? email.split("@")[0] : "User")}</span><span className="sidebar-user-email">{email}</span></div><button type="button" onClick={() => set_is_sign_out_modal_open(true)} disabled={isSigningOut} className="sidebar-signout-btn" title="Sign out" aria-label="Sign out"><LogOut size={16} /></button></div>
               </div>
             </div>
           </div>
@@ -1147,6 +1264,28 @@ export function DashboardShell({
         onToggleTheme={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
         currentTheme={resolvedTheme || "light"}
       />
+
+      {/* Header Bell Slide-Over Updates Drawer (App Inbox) */}
+      {isUpdatesOpen && (
+        <div
+          className="drawer-overlay"
+          onClick={() => setIsUpdatesOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Updates from Strike"
+        >
+          <div
+            className="drawer-panel"
+            style={{ maxWidth: 440, padding: 22 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <NotificationsTab
+              onUnreadChange={setUnreadNotifications}
+              onClose={() => setIsUpdatesOpen(false)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Global Selected Message Detail Drawer */}
       {selectedGlobalMessage && (

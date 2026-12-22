@@ -386,3 +386,43 @@ create policy "Public can read change logs"
 
 -- Note: admin_otp_challenges, admin_2fa_sessions, site_visitors, and audit_logs
 -- intentionally have NO anon/authenticated policies (service-role only via server routes).
+
+-- Persist real AI input/output tokens in ai_results inside strike_finish_job for live expense tracking
+create or replace function public.strike_finish_job(p_job uuid, p_owner uuid, p_result jsonb)
+returns void language plpgsql security invoker set search_path='' as $$
+declare j public.processing_jobs; m public.email_messages; a jsonb; s jsonb; d jsonb;
+begin
+ select * into strict j from public.processing_jobs where id=p_job for update;
+ if j.status<>'running' or j.lease_owner is distinct from p_owner or j.lease_expires_at<now() then raise exception 'JOB_LEASE_LOST'; end if;
+ select * into strict m from public.email_messages where id=j.message_id;
+ a:=p_result->'ai'; s:=p_result->'summary'; d:=p_result->'delivery';
+ if a is not null and a<>'null'::jsonb then
+ insert into public.ai_results(message_id,category,importance,confidence,reason,model,prompt_version,input_tokens,output_tokens)
+ values(
+   m.id,
+   a->>'category',
+   (a->>'importance')::numeric,
+   (a->>'confidence')::numeric,
+   a->>'reason',
+   a->>'model',
+   a->>'prompt_version',
+   coalesce(nullif(a->>'inputTokens','')::integer, nullif(a->>'input_tokens','')::integer, 0),
+   coalesce(nullif(a->>'outputTokens','')::integer, nullif(a->>'output_tokens','')::integer, 0)
+ )
+ on conflict(message_id) do nothing;
+ end if;
+ if s is not null and s<>'null'::jsonb then
+ insert into public.summaries(message_id,summary_text,extracted_items,model,prompt_version)
+ values(m.id,s->>'summary_text',coalesce(s->'extracted_items','[]'),s->>'model',s->>'prompt_version') on conflict(message_id) do nothing;
+ end if;
+ if d is not null and d<>'null'::jsonb then
+ insert into public.delivery_outbox(message_id,user_id,destination,payload) values(m.id,m.user_id,d->>'destination',d->'payload') on conflict(message_id) do nothing;
+ end if;
+ if p_result->>'messageStatus' is not null then
+ update public.email_messages set processing_status=p_result->>'messageStatus' where id=m.id and processing_status<>'DELIVERED';
+ end if;
+ update public.processing_jobs set status='completed',result=p_result,completed_at=now(),lease_owner=null,lease_expires_at=null,error_code=null,error_message=null where id=j.id;
+ if p_result->>'nextStage' is not null then
+ insert into public.processing_jobs(message_id,stage) values(m.id,p_result->>'nextStage') on conflict(message_id,stage) do nothing;
+ end if;
+end $$;

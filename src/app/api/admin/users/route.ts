@@ -19,15 +19,42 @@ export async function GET() {
   }
 
   const db = createSupabaseAdminClient();
-  const [profilesRes, subsRes] = await Promise.all([
+  const [profilesRes, subsRes, accountsRes, emailsRes, deliveriesRes, errorsRes] = await Promise.all([
     db.from("user_profiles").select("*").order("created_at", { ascending: false }).limit(200),
     db.from("user_subscriptions").select("*"),
+    db.from("email_accounts").select("user_id, connection_status"),
+    db.from("email_messages").select("user_id").limit(10000),
+    db.from("delivery_outbox").select("user_id, status").limit(5000),
+    db.from("error_logs").select("user_id, severity").in("severity", ["error", "critical"]).limit(5000),
   ]);
 
   const subMap = new Map((subsRes.data || []).map((s) => [s.user_id, s]));
+  const mailboxCounts = new Map<string, number>();
+  for (const a of accountsRes.data || []) {
+    if (a.user_id) mailboxCounts.set(a.user_id, (mailboxCounts.get(a.user_id) || 0) + 1);
+  }
+  const emailCounts = new Map<string, number>();
+  for (const e of emailsRes.data || []) {
+    if (e.user_id) emailCounts.set(e.user_id, (emailCounts.get(e.user_id) || 0) + 1);
+  }
+  const deliveryCounts = new Map<string, number>();
+  for (const d of deliveriesRes.data || []) {
+    if (d.user_id) deliveryCounts.set(d.user_id, (deliveryCounts.get(d.user_id) || 0) + 1);
+  }
+  const errorCounts = new Map<string, number>();
+  for (const err of errorsRes.data || []) {
+    if (err.user_id) errorCounts.set(err.user_id, (errorCounts.get(err.user_id) || 0) + 1);
+  }
+
   const users = (profilesRes.data || []).map((p) => ({
     ...p,
     subscription: subMap.get(p.user_id) || null,
+    metrics: {
+      mailbox_count: mailboxCounts.get(p.user_id) || 0,
+      email_count: emailCounts.get(p.user_id) || 0,
+      delivery_count: deliveryCounts.get(p.user_id) || 0,
+      error_count: errorCounts.get(p.user_id) || 0,
+    },
   }));
 
   return NextResponse.json({ users });

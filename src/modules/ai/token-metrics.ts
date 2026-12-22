@@ -10,27 +10,54 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // Constants for cost calculation
 export const USD_TO_INR_EXCHANGE_RATE = 87;
 
-// Gemini 1.5/2.0 Flash Pricing (as of 2026)
+// Default Meta WhatsApp Cloud API India rate (₹0.115 + 18% GST ≈ ₹0.1357 per delivered alert)
+export const WHATSAPP_INDIA_COST_INR_PER_MSG = 0.136;
+
+// Gemini Flash fallback pricing (USD per 1M tokens)
 export const PRICING_USD_PER_1M_INPUT_TOKENS = 0.075;
 export const PRICING_USD_PER_1M_OUTPUT_TOKENS = 0.30;
+
+// Model-specific pricing table (USD per 1M input / output tokens)
+const MODEL_PRICING_USD_PER_1M: Array<{ match: string; input: number; output: number }> = [
+  { match: "claude-haiku-4", input: 1.0, output: 5.0 },
+  { match: "claude-3-5-haiku", input: 0.8, output: 4.0 },
+  { match: "claude-3-haiku", input: 0.25, output: 1.25 },
+  { match: "claude", input: 1.0, output: 5.0 },
+  { match: "gpt-4o-mini", input: 0.15, output: 0.6 },
+  { match: "gemini", input: 0.075, output: 0.3 },
+  { match: "heuristic", input: 0, output: 0 },
+];
 
 export interface TokenCost {
   costUsd: number;
   costInr: number;
 }
 
+/** Resolves USD per 1M input/output token rates for a given model string. */
+export function getModelTokenRates(model?: string | null): { input: number; output: number } {
+  const normalized = String(model || "").toLowerCase();
+  for (const entry of MODEL_PRICING_USD_PER_1M) {
+    if (normalized.includes(entry.match)) {
+      return { input: entry.input, output: entry.output };
+    }
+  }
+  return { input: PRICING_USD_PER_1M_INPUT_TOKENS, output: PRICING_USD_PER_1M_OUTPUT_TOKENS };
+}
+
 /**
- * Calculates the financial cost of an AI invocation based on input/output tokens.
+ * Calculates the financial cost of an AI invocation based on input/output tokens and model.
  */
 export function calculateTokenCost(
   inputTokens: number = 0,
   outputTokens: number = 0,
+  model?: string | null,
 ): TokenCost {
-  const inputCostUsd = (inputTokens / 1_000_000) * PRICING_USD_PER_1M_INPUT_TOKENS;
-  const outputCostUsd = (outputTokens / 1_000_000) * PRICING_USD_PER_1M_OUTPUT_TOKENS;
-  
+  const rates = getModelTokenRates(model);
+  const inputCostUsd = (inputTokens / 1_000_000) * rates.input;
+  const outputCostUsd = (outputTokens / 1_000_000) * rates.output;
+
   const totalCostUsd = inputCostUsd + outputCostUsd;
-  
+
   return {
     costUsd: Number(totalCostUsd.toFixed(6)),
     costInr: Number((totalCostUsd * USD_TO_INR_EXCHANGE_RATE).toFixed(4)),

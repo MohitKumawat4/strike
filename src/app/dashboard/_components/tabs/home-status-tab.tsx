@@ -1,43 +1,89 @@
 /* ═══════════════════════════════════════════════════════════════════════════
- * Strike V2 — Single-Purpose Home Tab (Account Status, Trial & Credits)
+ * Strike V2 — Client Home Tab (Daily Command Pulse)
  *
- * Shows ONLY account status, 7-day trial countdown, Smart Summary credits,
- * WhatsApp alert usage, and quick actions. Zero duplicate email list and
- * zero developer jargon.
+ * Plain everyday English, zero admin/internal leakage, zero AI credit jargon:
+ *  - Unified 7-Day Free Trial (150 processed emails) progress & limit banner
+ *  - 4-column Value Saved KPI row (Synced, Spam Filtered Free, WhatsApp Sent, Mailboxes)
+ *  - 7/5 split: Recent Important Highlights & To-Dos + WhatsApp 24h Status & Quick Switches
+ *  - Upcoming Mini Apps teaser strip
  * ═══════════════════════════════════════════════════════════════════════════ */
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Bell, Inbox, Mail, MessageCircle, Settings2, Sparkles } from "lucide-react";
-import type { ConnectedAccount, UserSettings } from "../dashboard-shell";
-import { DEFAULT_FREE_TRIAL_CONFIG, type UsageSnapshot } from "@/shared/credits";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Blocks,
+  CheckCircle2,
+  Filter,
+  Inbox,
+  Mail,
+  MessageCircle,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import type { DashboardCounts } from "@/common/types/domain";
+import type { PipelineControls } from "@/common/pipeline-controls";
+import type { ConnectedAccount, EmailMessage, UserSettings } from "../dashboard-shell";
+import { ConfirmModal } from "../confirm-modal";
+import { DEFAULT_FREE_TRIAL_CONFIG } from "@/shared/credits";
+import { decode_html_entities } from "@/shared/email-sanitizer";
+
+export type ClientPlanSummary = {
+  name: string;
+  status: string;
+  days_remaining: number;
+  is_expired: boolean;
+  expires_at: string | null;
+  emails_used: number;
+  email_limit: number;
+  emails_remaining: number;
+  usage_percent: number;
+  is_limit_reached: boolean;
+  max_mailboxes: number;
+};
+
+type HomeStatusTabProps = {
+  email: string;
+  fullName: string;
+  accounts: ConnectedAccount[];
+  messages: EmailMessage[];
+  counts: DashboardCounts;
+  userSettings: UserSettings | null;
+  onUpdateUserSettings: (updates: Partial<UserSettings>) => void;
+  onNavigate: (tab: "messages" | "mini_apps" | "settings" | "accounts" | "account") => void;
+  onSelectMessage: (msg: EmailMessage) => void;
+  onConnectGmail: () => void;
+};
 
 export function HomeStatusTab({
   email,
+  fullName,
   accounts,
-  receivedCount,
-  unreadNotifications,
+  messages,
+  counts,
   userSettings,
+  onUpdateUserSettings,
   onNavigate,
+  onSelectMessage,
   onConnectGmail,
-}: {
-  email: string;
-  accounts: ConnectedAccount[];
-  receivedCount: number;
-  unreadNotifications: number;
-  userSettings: UserSettings | null;
-  onNavigate: (tab: "messages" | "notifications" | "accounts" | "settings") => void;
-  onConnectGmail: () => void;
-}) {
-  const [usage, setUsage] = useState<UsageSnapshot | null>(null);
+}: HomeStatusTabProps) {
+  const [plan, setPlan] = useState<ClientPlanSummary | null>(null);
+  const [savingSwitch, setSavingSwitch] = useState(false);
+  const [confirmToggle, setConfirmToggle] = useState<{
+    key: "use_ai" | "send_whatsapp" | "filter_unwanted";
+    nextVal: boolean;
+    title: string;
+    description: string;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/v1/plan")
+    void fetch("/api/v1/plan", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { usage?: UsageSnapshot | null } | null) => {
-        if (active && data?.usage) setUsage(data.usage);
+      .then((data: { plan?: ClientPlanSummary } | null) => {
+        if (active && data?.plan) setPlan(data.plan);
       })
       .catch(() => {});
     return () => {
@@ -45,193 +91,532 @@ export function HomeStatusTab({
     };
   }, []);
 
-  const aiUsed = usage?.ai_credits_used ?? 0;
-  const aiTotal = usage?.ai_credits_allocated ?? DEFAULT_FREE_TRIAL_CONFIG.ai_credit_limit;
-  const aiPct = usage?.ai_usage_percent ?? 0;
+  const emailsUsed = plan?.emails_used ?? 0;
+  const emailLimit = plan?.email_limit ?? DEFAULT_FREE_TRIAL_CONFIG.ai_credit_limit;
+  const emailsRemaining = plan?.emails_remaining ?? Math.max(0, emailLimit - emailsUsed);
+  const usagePct = plan?.usage_percent ?? 0;
+  const daysLeft = plan?.days_remaining ?? DEFAULT_FREE_TRIAL_CONFIG.duration_days;
+  const isLimitReached = plan?.is_limit_reached ?? false;
+  const isExpired = plan?.is_expired ?? false;
 
-  const waUsed = usage?.whatsapp_alerts_used ?? 0;
-  const waTotal = usage?.whatsapp_alerts_allocated ?? DEFAULT_FREE_TRIAL_CONFIG.whatsapp_alert_limit;
-  const waPct = usage?.whatsapp_usage_percent ?? 0;
+  const controls: PipelineControls = userSettings?.pipeline || {
+    receive_emails: true,
+    filter_unwanted: true,
+    use_ai: true,
+    send_whatsapp: true,
+  };
 
-  const daysLeft = usage?.days_remaining ?? DEFAULT_FREE_TRIAL_CONFIG.duration_days;
-  const aiOn = userSettings?.pipeline?.use_ai !== false;
-  const waOn = userSettings?.pipeline?.send_whatsapp !== false;
+  const isWindowOpen = userSettings?.window_status === "OPEN";
+  const hasWhatsApp = Boolean(userSettings?.whatsapp_destination);
+
+  // Top 3 recent important highlights (never a duplicate full email list)
+  const highlights = useMemo(() => {
+    return messages
+      .filter((m) => m.ai_category === "important" || m.summary?.summary_text || m.delivery_status === "delivered")
+      .slice(0, 3);
+  }, [messages]);
+
+  async function applySwitchChange() {
+    if (!confirmToggle) return;
+    setSavingSwitch(true);
+    const nextPipeline: PipelineControls = { ...controls, [confirmToggle.key]: confirmToggle.nextVal };
+    try {
+      const res = await fetch("/api/settings/pipeline", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextPipeline),
+      });
+      if (res.ok) {
+        onUpdateUserSettings({ pipeline: nextPipeline });
+      }
+    } finally {
+      setSavingSwitch(false);
+      setConfirmToggle(null);
+    }
+  }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      {/* Welcome & Trial Banner */}
-      <div
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <style>{`
+        .cli-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+        .cli-split-7-5 { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: start; }
+        .cli-span-7 { grid-column: span 7; min-width: 0; }
+        .cli-span-5 { grid-column: span 5; min-width: 0; }
+        .cli-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; box-shadow: var(--card-shadow); }
+        .cli-kpi-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+        .cli-switch { position: relative; width: 42px; height: 24px; border-radius: 999px; border: 0; background: var(--line); transition: background 0.16s ease; flex-shrink: 0; padding: 0; cursor: pointer; }
+        .cli-switch[data-on="true"] { background: var(--brand-plum); }
+        .cli-switch-dot { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #ffffff; transition: transform 0.16s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
+        .cli-switch[data-on="true"] .cli-switch-dot { transform: translateX(18px); }
+        @media (max-width: 1024px) {
+          .cli-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .cli-span-7, .cli-span-5 { grid-column: span 12; }
+        }
+        @media (max-width: 520px) {
+          .cli-kpi-row { grid-template-columns: 1fr; }
+        }
+      `}</style>
+
+      {/* Limit Reached or Trial Expired Alert Banner */}
+      {(isLimitReached || isExpired) && (
+        <div
+          style={{
+            padding: "16px 20px",
+            borderRadius: 14,
+            border: "1px solid rgba(194, 84, 74, 0.4)",
+            background: "rgba(194, 84, 74, 0.1)",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 14,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 12, maxWidth: 720 }}>
+            <AlertTriangle size={20} style={{ color: "#b83b31", flexShrink: 0, marginTop: 2 }} />
+            <div>
+              <strong style={{ display: "block", fontSize: "0.95rem", color: "var(--ink)" }}>
+                {isLimitReached
+                  ? `Free trial email limit reached (${emailsUsed} / ${emailLimit})`
+                  : "Your 7-day free trial has ended"}
+              </strong>
+              <p style={{ margin: "4px 0 0", fontSize: "0.85rem", color: "var(--muted)", lineHeight: 1.5 }}>
+                Your connected inboxes remain safe and readable. Smart summaries and WhatsApp alerts are paused until Monthly plans and Top-Up packs launch.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/pricing"
+            className="primary-button"
+            style={{ padding: "9px 16px", borderRadius: 9, fontSize: "0.84rem", fontWeight: 700, textDecoration: "none" }}
+          >
+            View Upcoming Plans
+          </Link>
+        </div>
+      )}
+
+      {/* Hero Greeting + Unified 7-Day Free Trial (150 Processed Emails) Strip */}
+      <section
+        className="cli-card"
         style={{
-          padding: "20px 22px",
-          borderRadius: 16,
-          border: "1px solid var(--line)",
-          background: "var(--surface)",
-          display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+          gap: 20,
           alignItems: "center",
-          gap: 16,
         }}
       >
         <div>
           <span
             style={{
-              display: "inline-block",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
               fontSize: "0.72rem",
               fontWeight: 700,
               textTransform: "uppercase",
               letterSpacing: "0.06em",
-              padding: "3px 9px",
+              padding: "4px 10px",
               borderRadius: 999,
-              background: "rgba(80, 45, 85, 0.14)",
+              background: "var(--surface-pill)",
               color: "var(--brand-plum)",
-              marginBottom: 8,
+              marginBottom: 10,
             }}
           >
-            7-Day Free Trial · {daysLeft} day{daysLeft === 1 ? "" : "s"} left
+            <Sparkles size={12} /> {plan?.name || "7-Day Free Trial"} · {daysLeft} day{daysLeft === 1 ? "" : "s"} left
           </span>
-          <h1 style={{ margin: 0, fontSize: "1.45rem", fontWeight: 700, color: "var(--ink)" }}>
-            Welcome back, {email.split("@")[0]}
+          <h1 style={{ margin: 0, fontSize: "1.5rem", fontWeight: 750, letterSpacing: "-0.025em", color: "var(--ink)" }}>
+            Welcome back, {fullName || email.split("@")[0]}
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: "0.9rem", color: "var(--muted)" }}>
-            Here is your account summary, Smart Summary credits, and WhatsApp alert balance.
+          <p style={{ margin: "6px 0 0", fontSize: "0.88rem", color: "var(--muted)", lineHeight: 1.5 }}>
+            Your connected inboxes are being monitored for important messages. Spam and promotional clutter are filtered out free.
           </p>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => onNavigate("messages")}
+              style={{ padding: "9px 16px", borderRadius: 9, display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.84rem", fontWeight: 700 }}
+            >
+              <span>Open Emails</span>
+              <ArrowRight size={15} />
+            </button>
+            {accounts.length === 0 ? (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onConnectGmail}
+                style={{ padding: "9px 14px", borderRadius: 9, fontSize: "0.84rem", fontWeight: 600 }}
+              >
+                Connect Gmail
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => onNavigate("settings")}
+                style={{ padding: "9px 14px", borderRadius: 9, fontSize: "0.84rem", fontWeight: 600 }}
+              >
+                WhatsApp &amp; Rules
+              </button>
+            )}
+          </div>
         </div>
 
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          <Link
-            href="/pricing"
-            className="secondary-button"
-            style={{ padding: "9px 14px", borderRadius: 9, textDecoration: "none", fontSize: "0.85rem", fontWeight: 600 }}
-          >
-            View Plans
-          </Link>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => onNavigate("messages")}
-            style={{ padding: "9px 16px", borderRadius: 9, display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.85rem", fontWeight: 600 }}
-          >
-            <span>Open Emails</span>
-            <ArrowRight size={15} />
-          </button>
-        </div>
-      </div>
+        {/* Unified 150-Email Allowance Card (No confusing credit system) */}
+        <div
+          style={{
+            padding: 18,
+            borderRadius: 12,
+            background: "var(--surface-muted)",
+            border: "1px solid var(--line)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--ink)" }}>
+              Trial Email Allowance
+            </span>
+            <span style={{ fontSize: "0.78rem", fontWeight: 650, color: isLimitReached ? "#b83b31" : "var(--brand-plum)" }}>
+              {emailsRemaining} remaining
+            </span>
+          </div>
 
-      {/* Credit & WhatsApp Usage Bars */}
-      <div
+          <div style={{ fontSize: "1.45rem", fontWeight: 750, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
+            {emailsUsed}{" "}
+            <span style={{ fontSize: "0.9rem", fontWeight: 500, color: "var(--muted)" }}>
+              / {emailLimit} processed emails
+            </span>
+          </div>
+
+          <div style={{ height: 8, borderRadius: 999, background: "var(--line)", overflow: "hidden" }}>
+            <div
+              style={{
+                width: `${usagePct}%`,
+                height: "100%",
+                borderRadius: 999,
+                background: isLimitReached ? "#c2544a" : "var(--brand-plum)",
+                transition: "width 0.3s ease",
+              }}
+            />
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: "0.76rem", color: "var(--muted)" }}>
+            <span>Spam &amp; promos filtered free</span>
+            <button
+              type="button"
+              onClick={() => onNavigate("account")}
+              style={{ border: 0, background: "transparent", color: "var(--brand-plum)", fontWeight: 650, fontSize: "0.76rem", padding: 0 }}
+            >
+              Plan details →
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 4-Column Value Saved KPI Strip */}
+      <section className="cli-kpi-row" aria-label="Account summary metrics">
+        <div className="cli-kpi-card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+              Synced Emails
+            </span>
+            <Inbox size={16} style={{ color: "var(--brand-plum)" }} />
+          </div>
+          <div style={{ fontSize: "1.5rem", fontWeight: 750, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
+            {counts.received.toLocaleString()}
+          </div>
+          <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Searchable across all dates</span>
+        </div>
+
+        <div className="cli-kpi-card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+              Noise Filtered Free
+            </span>
+            <Filter size={16} style={{ color: "var(--success)" }} />
+          </div>
+          <div style={{ fontSize: "1.5rem", fontWeight: 750, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
+            {counts.filtered.toLocaleString()}
+          </div>
+          <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Never counted in your limit</span>
+        </div>
+
+        <div className="cli-kpi-card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+              WhatsApp Alerts Sent
+            </span>
+            <MessageCircle size={16} style={{ color: "var(--info)" }} />
+          </div>
+          <div style={{ fontSize: "1.5rem", fontWeight: 750, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
+            {counts.delivered.toLocaleString()}
+          </div>
+          <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Important updates delivered</span>
+        </div>
+
+        <div className="cli-kpi-card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+              Connected Mailboxes
+            </span>
+            <Mail size={16} style={{ color: "var(--brand-plum)" }} />
+          </div>
+          <div style={{ fontSize: "1.5rem", fontWeight: 750, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
+            {accounts.length}{" "}
+            <span style={{ fontSize: "0.9rem", fontWeight: 500, color: "var(--muted)" }}>
+              / {plan?.max_mailboxes ?? 3}
+            </span>
+          </div>
+          <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+            {accounts.length > 0 ? "Live Gmail sync active" : "Connect your first Gmail"}
+          </span>
+        </div>
+      </section>
+
+      {/* Main 7 / 5 Split: Recent Important Highlights + WhatsApp Status & Quick Switches */}
+      <section className="cli-split-7-5">
+        {/* Left: Recent Important Highlights (top 3 only) */}
+        <div className="cli-card cli-span-7" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)" }}>
+                Recent Important Highlights
+              </h2>
+              <p style={{ margin: "2px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                Latest summaries and action items from your inbox
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => onNavigate("messages")}
+              style={{ padding: "6px 12px", borderRadius: 8, fontSize: "0.78rem", fontWeight: 600 }}
+            >
+              Browse All →
+            </button>
+          </div>
+
+          {highlights.length === 0 ? (
+            <div style={{ padding: "28px 16px", textAlign: "center", borderRadius: 10, background: "var(--surface-muted)", color: "var(--muted)", fontSize: "0.86rem" }}>
+              No highlighted summaries yet. Connect a Gmail account or browse your synced emails to get started.
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {highlights.map((msg) => {
+                const actionCount = Array.isArray(msg.summary?.extracted_items) ? msg.summary.extracted_items.length : 0;
+                return (
+                  <button
+                    key={msg.id}
+                    type="button"
+                    onClick={() => onSelectMessage(msg)}
+                    style={{
+                      textAlign: "left",
+                      width: "100%",
+                      padding: "14px 16px",
+                      borderRadius: 12,
+                      border: "1px solid var(--line)",
+                      background: "var(--surface-muted)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 5,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <strong style={{ fontSize: "0.88rem", color: "var(--ink)" }}>
+                        {decode_html_entities(msg.subject) || "(No Subject)"}
+                      </strong>
+                      {msg.received_at && (
+                        <span style={{ fontSize: "0.74rem", color: "var(--muted)", whiteSpace: "nowrap" }}>
+                          {new Date(msg.received_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: "0.8rem", color: "var(--muted)", lineHeight: 1.45 }}>
+                      {decode_html_entities(msg.summary?.summary_text || msg.snippet || "Open to view full message.").slice(0, 155)}
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 2 }}>
+                      {msg.delivery_status === "delivered" && (
+                        <span style={{ fontSize: "0.72rem", fontWeight: 600, color: "var(--success)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <CheckCircle2 size={12} /> Sent to WhatsApp
+                        </span>
+                      )}
+                      {actionCount > 0 && (
+                        <span style={{ fontSize: "0.72rem", fontWeight: 600, color: "var(--brand-plum)" }}>
+                          {actionCount} action item{actionCount === 1 ? "" : "s"}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Right: WhatsApp 24h Live Status + Quick Master Switches */}
+        <div className="cli-span-5" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div className="cli-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <MessageCircle size={16} /> WhatsApp Status
+              </h2>
+              <span
+                style={{
+                  fontSize: "0.72rem",
+                  fontWeight: 700,
+                  padding: "3px 9px",
+                  borderRadius: 999,
+                  background: hasWhatsApp && isWindowOpen ? "var(--tint-rose-bg)" : "var(--tint-peach-bg)",
+                  color: hasWhatsApp && isWindowOpen ? "var(--success)" : "var(--warning)",
+                }}
+              >
+                {!hasWhatsApp ? "Not Set" : isWindowOpen ? "24h Chat Open" : "Reply to Reopen"}
+              </span>
+            </div>
+            <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--muted)", lineHeight: 1.5 }}>
+              {hasWhatsApp
+                ? `Connected to ${userSettings?.whatsapp_destination}. ${isWindowOpen ? "Instant email summaries are ready to deliver." : "Send any quick reply on WhatsApp to reopen instant delivery."}`
+                : "Add your WhatsApp number so Strike can deliver important email summaries instantly."}
+            </p>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => onNavigate("settings")}
+              style={{ alignSelf: "flex-start", padding: "7px 12px", borderRadius: 8, fontSize: "0.8rem", fontWeight: 600 }}
+            >
+              {hasWhatsApp ? "Manage WhatsApp" : "Set Up WhatsApp"}
+            </button>
+          </div>
+
+          <div className="cli-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <h2 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+              <ShieldCheck size={16} /> Quick Controls
+            </h2>
+
+            {(
+              [
+                {
+                  key: "use_ai" as const,
+                  label: "Smart Summaries",
+                  sub: "Create crisp summaries & to-dos for important emails",
+                  value: controls.use_ai,
+                },
+                {
+                  key: "send_whatsapp" as const,
+                  label: "WhatsApp Alerts",
+                  sub: "Deliver important updates straight to WhatsApp",
+                  value: controls.send_whatsapp,
+                },
+                {
+                  key: "filter_unwanted" as const,
+                  label: "Auto-Hide Spam & Promos",
+                  sub: "Skip newsletters & promos automatically for free",
+                  value: controls.filter_unwanted,
+                },
+              ]
+            ).map((sw) => (
+              <div
+                key={sw.key}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "var(--surface-muted)",
+                }}
+              >
+                <div>
+                  <strong style={{ display: "block", fontSize: "0.85rem", color: "var(--ink)" }}>{sw.label}</strong>
+                  <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>{sw.sub}</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sw.value}
+                  data-on={String(sw.value)}
+                  className="cli-switch"
+                  onClick={() =>
+                    setConfirmToggle({
+                      key: sw.key,
+                      nextVal: !sw.value,
+                      title: `${!sw.value ? "Turn on" : "Turn off"} ${sw.label}?`,
+                      description: !sw.value
+                        ? `Enable ${sw.label.toLowerCase()} for newly arriving emails?`
+                        : `Pause ${sw.label.toLowerCase()}? You can turn it back on anytime.`,
+                    })
+                  }
+                >
+                  <span className="cli-switch-dot" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Upcoming Mini Apps Teaser Banner */}
+      <section
+        className="cli-card"
         style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-          gap: 16,
-        }}
-      >
-        <div style={{ padding: 20, borderRadius: 14, border: "1px solid var(--line)", background: "var(--surface)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--ink)" }}>
-              <Sparkles size={16} /> Smart Summary Credits
-            </span>
-            <span style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-              {Math.max(0, aiTotal - aiUsed)} left
-            </span>
-          </div>
-          <div style={{ fontSize: "1.35rem", fontWeight: 700, color: "var(--ink)", marginBottom: 10 }}>
-            {aiUsed} <span style={{ fontSize: "0.9rem", fontWeight: 500, color: "var(--muted)" }}>/ {aiTotal} used</span>
-          </div>
-          <div style={{ height: 8, borderRadius: 999, background: "rgba(128,128,128,0.16)", overflow: "hidden" }}>
-            <div style={{ width: `${aiPct}%`, height: "100%", background: "var(--brand-plum)", borderRadius: 999 }} />
-          </div>
-          <p style={{ margin: "10px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
-            Smart Summaries are currently <strong>{aiOn ? "ON" : "OFF"}</strong>.
-          </p>
-        </div>
-
-        <div style={{ padding: 20, borderRadius: 14, border: "1px solid var(--line)", background: "var(--surface)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, color: "var(--ink)" }}>
-              <MessageCircle size={16} /> WhatsApp Alerts
-            </span>
-            <span style={{ fontSize: "0.82rem", color: "var(--muted)" }}>
-              {Math.max(0, waTotal - waUsed)} left
-            </span>
-          </div>
-          <div style={{ fontSize: "1.35rem", fontWeight: 700, color: "var(--ink)", marginBottom: 10 }}>
-            {waUsed} <span style={{ fontSize: "0.9rem", fontWeight: 500, color: "var(--muted)" }}>/ {waTotal} sent</span>
-          </div>
-          <div style={{ height: 8, borderRadius: 999, background: "rgba(128,128,128,0.16)", overflow: "hidden" }}>
-            <div style={{ width: `${waPct}%`, height: "100%", background: "#2e7846", borderRadius: 999 }} />
-          </div>
-          <p style={{ margin: "10px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
-            WhatsApp Alerts are currently <strong>{waOn ? "ON" : "OFF"}</strong>
-            {userSettings?.whatsapp_destination ? ` (${userSettings.whatsapp_destination})` : " (no phone set)"}.
-          </p>
-        </div>
-      </div>
-
-      {/* Single-Purpose Quick Shortcuts (No duplicate email list) */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
           gap: 14,
+          background: "var(--priority-surface)",
+          borderColor: "var(--priority-line)",
         }}
       >
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 10,
+              background: "var(--forest, #1e2821)",
+              color: "#d6f58a",
+              display: "grid",
+              placeItems: "center",
+              flexShrink: 0,
+            }}
+          >
+            <Blocks size={18} />
+          </div>
+          <div>
+            <strong style={{ fontSize: "0.94rem", color: "var(--ink)" }}>
+              Strike Mini Apps — Coming Soon
+            </strong>
+            <p style={{ margin: "2px 0 0", fontSize: "0.82rem", color: "var(--muted)" }}>
+              Bill &amp; Subscription Radar, Travel Tracker, OTP Vault, and Client Follow-Ups are on the way. Pick which ones you want first.
+            </p>
+          </div>
+        </div>
         <button
           type="button"
-          onClick={() => onNavigate("messages")}
-          style={{ textAlign: "left", padding: 18, borderRadius: 14, border: "1px solid var(--line)", background: "var(--surface)", cursor: "pointer" }}
+          className="primary-button"
+          onClick={() => onNavigate("mini_apps")}
+          style={{ padding: "8px 14px", borderRadius: 9, fontSize: "0.82rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6 }}
         >
-          <Inbox size={18} style={{ color: "var(--ink)", marginBottom: 8 }} />
-          <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: "1rem" }}>
-            {receivedCount.toLocaleString()} Synced Emails
-          </div>
-          <div style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: 4 }}>
-            Browse emails from any date with search and filters.
-          </div>
+          <span>Explore Mini Apps</span>
+          <ArrowRight size={14} />
         </button>
+      </section>
 
-        <button
-          type="button"
-          onClick={() => onNavigate("notifications")}
-          style={{ textAlign: "left", padding: 18, borderRadius: 14, border: "1px solid var(--line)", background: "var(--surface)", cursor: "pointer" }}
-        >
-          <Bell size={18} style={{ color: "var(--ink)", marginBottom: 8 }} />
-          <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: "1rem" }}>
-            App Inbox {unreadNotifications > 0 ? `(${unreadNotifications} new)` : ""}
-          </div>
-          <div style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: 4 }}>
-            Read trial reminders, offers, and updates from Strike.
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => (accounts.length > 0 ? onNavigate("accounts") : onConnectGmail())}
-          style={{ textAlign: "left", padding: 18, borderRadius: 14, border: "1px solid var(--line)", background: "var(--surface)", cursor: "pointer" }}
-        >
-          <Mail size={18} style={{ color: "var(--ink)", marginBottom: 8 }} />
-          <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: "1rem" }}>
-            {accounts.length} Connected Gmail{accounts.length === 1 ? "" : "s"}
-          </div>
-          <div style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: 4 }}>
-            {accounts.length > 0 ? "Manage or sync your connected mailboxes." : "Connect your first Gmail account now."}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate("settings")}
-          style={{ textAlign: "left", padding: 18, borderRadius: 14, border: "1px solid var(--line)", background: "var(--surface)", cursor: "pointer" }}
-        >
-          <Settings2 size={18} style={{ color: "var(--ink)", marginBottom: 8 }} />
-          <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: "1rem" }}>
-            WhatsApp &amp; Controls
-          </div>
-          <div style={{ fontSize: "0.82rem", color: "var(--muted)", marginTop: 4 }}>
-            Turn Smart Summaries or WhatsApp alerts on or off anytime.
-          </div>
-        </button>
-      </div>
+      {/* Mandatory Custom Confirmation Modal */}
+      <ConfirmModal
+        isOpen={Boolean(confirmToggle)}
+        title={confirmToggle?.title || "Confirm change"}
+        description={confirmToggle?.description || ""}
+        confirmLabel="Confirm"
+        cancelLabel="Cancel"
+        isLoading={savingSwitch}
+        onConfirm={() => void applySwitchChange()}
+        onClose={() => setConfirmToggle(null)}
+      />
     </div>
   );
 }
