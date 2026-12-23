@@ -235,6 +235,8 @@ export interface StrikeEmailAlertParams {
   userId?: string;
   isWindowClosed?: boolean;
   gmailLabels?: string[];
+  includeActionItems?: boolean;
+  includeGmailLabels?: boolean;
 }
 
 export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
@@ -277,19 +279,20 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
     );
   }
 
+  const show_labels = params.includeGmailLabels !== false && params.gmailLabels && params.gmailLabels.length > 0;
   const bodyLines: string[] = [
     `${headerBadge}`,
     '',
     cleanSender ? `👤 *From:* ${cleanSender}` : '',
     `📌 *Subject:* ${cleanSubject}`,
     params.category ? `🏷️ *Category:* ${params.category.toUpperCase()}` : '',
-    params.gmailLabels && params.gmailLabels.length > 0 ? `🗂️ *Labels:* ${params.gmailLabels.join(', ')}` : '',
+    show_labels ? `🗂️ *Labels:* ${params.gmailLabels!.join(', ')}` : '',
     '',
     '📝 *Summary:*',
     cleanSummary,
   ].filter(Boolean);
 
-  if (params.actionItems && params.actionItems.length > 0) {
+  if (params.includeActionItems !== false && params.actionItems && params.actionItems.length > 0) {
     bodyLines.push('');
     bodyLines.push('✅ *Action Items:*');
     for (const item of params.actionItems) {

@@ -10,6 +10,8 @@ export type UserCustomPriorityRules = {
   ignoreKeywords?: string[];
 };
 
+export type SummaryStyle = "brief" | "standard" | "detailed";
+
 export type TriageInput = {
   subject: string;
   sender: string;
@@ -17,6 +19,7 @@ export type TriageInput = {
   snippet?: string;
   bodyText?: string;
   userCustomRules?: UserCustomPriorityRules;
+  summaryStyle?: SummaryStyle;
 };
 
 export type ExtractedActionItem = {
@@ -66,6 +69,14 @@ export function buildTriagePrompt(input: TriageInput): { systemPrompt: string; u
     }
   }
 
+  // Match user-selected summary length preference from WhatsApp & Rules settings
+  const summary_length_guide =
+    input.summaryStyle === "brief"
+      ? "Provide a crisp 1-sentence executive summary covering only the single most important takeaway."
+      : input.summaryStyle === "detailed"
+      ? "Provide a thorough 4-5 sentence executive summary covering full context, key dates/figures, and next steps."
+      : "Provide a crisp 2-3 sentence executive summary explaining what the email is about and what is needed.";
+
   const systemPrompt = `You are Strike AI, an elite email triage & briefing assistant.
 Your task is to analyze incoming emails in a single pass to:
 1. Classify them into one of four categories:
@@ -73,7 +84,7 @@ Your task is to analyze incoming emails in a single pass to:
    - "normal" — General professional correspondence, personal discussions, standard non-urgent replies.
    - "promotional" — Marketing newsletters, product discounts, coupons, company announcements, promotional digests.
    - "spam" — Unsolicited bulk marketing, scam attempts, phishing, unwanted junk.${customInstructionsSection}
-2. Provide a crisp 2-3 sentence executive summary explaining what the email is about and what is needed.
+2. ${summary_length_guide}
 3. Extract any specific actionable tasks or to-dos with deadlines.
 
 Output valid JSON matching this schema:

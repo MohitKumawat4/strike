@@ -62,6 +62,11 @@ export class AiSummaryCheckpoint implements IPipelineCheckpoint {
 
     // Dynamic import to avoid loading AI module at startup
     const { summarizeEmailWithAi } = await import("@/modules/ai/summary");
+    const prefs = (context.settings?.notification_preferences || {}) as Record<string, unknown>;
+    const summary_style =
+      prefs.summary_style === "brief" || prefs.summary_style === "detailed"
+        ? prefs.summary_style
+        : "standard";
 
     const result = await summarizeEmailWithAi({
       subject: message.subject,
@@ -69,6 +74,7 @@ export class AiSummaryCheckpoint implements IPipelineCheckpoint {
       recipient: message.recipients?.[0]?.raw,
       snippet: message.snippet,
       bodyText: message.body_text,
+      summaryStyle: summary_style,
     });
 
     await consume_ai_credit(db, message.user_id, message.id, "Smart Summary");

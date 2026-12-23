@@ -96,6 +96,7 @@ export async function GET(request: Request) {
     errorsRecentRes,
     mailboxesRes,
     msgOwnersRes,
+    userSettingsRes,
   ] = await Promise.all([
     db.from("user_profiles").select("user_id, email, full_name, role, status"),
     db.from("user_subscriptions").select("user_id, plan_code, status, ai_credits_used, ai_credits_allocated, whatsapp_alerts_used, whatsapp_alerts_allocated, expires_at"),
@@ -119,6 +120,7 @@ export async function GET(request: Request) {
     db.from("error_logs").select("layer, severity, error_code, occurred_at").order("occurred_at", { ascending: false }).limit(2000),
     db.from("email_accounts").select("id, user_id, provider, email_address, connection_status, last_successful_sync_at, watch_expiration, last_error_code, last_error_at, created_at").order("created_at", { ascending: false }).limit(100),
     db.from("email_messages").select("id, user_id").order("received_at", { ascending: false }).limit(5000),
+    db.from("user_settings").select("user_id, notification_preferences").limit(5000),
   ]);
 
   const profiles = profilesRes.data || [];
@@ -357,6 +359,38 @@ export async function GET(request: Request) {
     };
   }).sort((a, b) => b.total_cost_inr - a.total_cost_inr);
 
+  // Aggregate real Mini App "Notify Me" demand votes from user_settings.notification_preferences
+  const MINI_APP_LABELS: Record<string, string> = {
+    bill_radar: "Bill & Subscription Radar",
+    travel_delivery: "Travel & Delivery Tracker",
+    otp_vault: "OTP Quick-Vault",
+    lead_followup: "Client Follow-Up Radar",
+    reply_drafts: "One-Tap Reply Drafts",
+  };
+  const miniAppCounts = new Map<string, number>(
+    Object.keys(MINI_APP_LABELS).map((id) => [id, 0]),
+  );
+  let miniAppVoters = 0;
+  for (const row of userSettingsRes.data || []) {
+    const prefs = (row.notification_preferences || {}) as Record<string, unknown>;
+    const interests = Array.isArray(prefs.mini_app_interests)
+      ? prefs.mini_app_interests.filter((x): x is string => typeof x === "string")
+      : [];
+    if (interests.length > 0) miniAppVoters += 1;
+    for (const id of new Set(interests)) {
+      miniAppCounts.set(id, (miniAppCounts.get(id) || 0) + 1);
+    }
+  }
+  const totalMiniAppVotes = Array.from(miniAppCounts.values()).reduce((sum, n) => sum + n, 0);
+  const mini_app_votes = Array.from(miniAppCounts.entries())
+    .map(([id, votes]) => ({
+      id,
+      label: MINI_APP_LABELS[id] || id,
+      votes,
+      pct: totalMiniAppVotes > 0 ? Math.round((votes / totalMiniAppVotes) * 100) : 0,
+    }))
+    .sort((a, b) => b.votes - a.votes);
+
   return NextResponse.json({
     me: session.profile,
     generated_at: now.toISOString(),
@@ -424,6 +458,8 @@ export async function GET(request: Request) {
         .sort((a, b) => b.count - a.count),
     },
     mailboxes,
+    mini_app_votes,
+    mini_app_voters: miniAppVoters,
     recent_visitors: recentVisitorsRes.data || [],
     notices: noticesRes.data || [],
     plans: plansRes.data || [],
@@ -432,6 +468,12 @@ export async function GET(request: Request) {
     company: companyRes.data || null,
     resend_configured: Boolean(process.env.RESEND_API_KEY),
     smtp_configured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
-    anthropic_configured: Boolean(process.env.ANTHROPIC_API_KEY),
+    anthropic_configured: Boolean(process.env.BEDROCK_API_KEY || process.env.ANTHROPIC_API_KEY),
+    bedrock_configured: Boolean(process.env.BEDROCK_API_KEY),
+    ai_model: process.env.BEDROCK_API_KEY
+      ? (process.env.BEDROCK_MODEL || "claude-haiku-5-5")
+      : process.env.ANTHROPIC_API_KEY
+      ? (process.env.ANTHROPIC_MODEL || "claude-haiku-4-5-20251001")
+      : "heuristic",
   });
 }

@@ -1,7 +1,7 @@
 import { getPipelineControls } from "@/common/pipeline-controls";
 import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/config/supabase";
-import { createSupabaseServerClient } from "@/database/supabase/server";
+import { createSupabaseAdminClient, createSupabaseServerClient } from "@/database/supabase/server";
 import { DashboardSetup } from "./_components/dashboard-setup";
 import { DashboardShell } from "./_components/dashboard-shell";
 
@@ -21,6 +21,106 @@ export default async function DashboardView({
     error: authError,
   } = await db.auth.getUser();
   if (authError || !user) redirect("/login");
+
+  // Enforce global Maintenance Mode for regular client users (admins retain access)
+  try {
+    const admin_db = createSupabaseAdminClient();
+    const [company_res, profile_res] = await Promise.all([
+      admin_db
+        .from("company_settings")
+        .select("company_name, support_email, maintenance_mode")
+        .eq("id", "default")
+        .maybeSingle(),
+      admin_db
+        .from("user_profiles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+    ]);
+    const is_maintenance = company_res.data?.maintenance_mode === true;
+    const is_admin_role =
+      profile_res.data?.role === "admin" || profile_res.data?.role === "super_admin";
+
+    if (is_maintenance && !is_admin_role) {
+      const brand_name = company_res.data?.company_name || "Strike";
+      const support_email = company_res.data?.support_email || "strike@mohitkumawat.in";
+      return (
+        <main
+          style={{
+            minHeight: "100vh",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "24px",
+            background: "var(--canvas, #f5f6f0)",
+            color: "var(--ink, #1c241e)",
+          }}
+        >
+          <section
+            style={{
+              maxWidth: 480,
+              width: "100%",
+              background: "var(--surface, #ffffff)",
+              border: "1px solid var(--line, rgba(28,36,30,0.12))",
+              borderRadius: 20,
+              padding: "32px 28px",
+              textAlign: "center",
+              boxShadow: "0 16px 40px rgba(20, 32, 23, 0.08)",
+            }}
+          >
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "6px 14px",
+                borderRadius: 999,
+                background: "#1e2821",
+                color: "#d6f58a",
+                fontSize: 12,
+                fontWeight: 700,
+                letterSpacing: "0.04em",
+                marginBottom: 18,
+              }}
+            >
+              SCHEDULED MAINTENANCE
+            </div>
+            <h1 style={{ margin: "0 0 12px", fontSize: 24, fontWeight: 700 }}>
+              {brand_name} will be right back
+            </h1>
+            <p style={{ margin: "0 0 20px", fontSize: 14.5, lineHeight: 1.6, color: "var(--muted, #556157)" }}>
+              We are making quick improvements to keep your inbox summaries fast and reliable. Your connected Gmail accounts and preferences are completely safe.
+            </p>
+            <p style={{ margin: "0 0 24px", fontSize: 13, color: "var(--muted, #556157)" }}>
+              Need help? Reach us at{" "}
+              <a href={`mailto:${support_email}`} style={{ color: "var(--ink, #1c241e)", fontWeight: 600 }}>
+                {support_email}
+              </a>
+            </p>
+            <a
+              href="/dashboard"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "11px 22px",
+                borderRadius: 12,
+                background: "#1e2821",
+                color: "#d6f58a",
+                fontWeight: 700,
+                fontSize: 14,
+                textDecoration: "none",
+              }}
+            >
+              Check again
+            </a>
+          </section>
+        </main>
+      );
+    }
+  } catch {
+    // Non-fatal if company_settings table is unavailable during offline/local startup
+  }
 
   const [accountsResult, messagesResult, settingsResult, countsResult] = await Promise.all([
     db

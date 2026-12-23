@@ -161,6 +161,7 @@ export interface CompanySettings {
   terms_url: string;
   maintenance_mode: boolean;
   maintenance_message: string | null;
+  admin_2fa_enabled?: boolean;
   updated_by: string | null;
   updated_at: string;
 }

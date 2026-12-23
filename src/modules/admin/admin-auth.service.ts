@@ -1,12 +1,14 @@
 /* ═══════════════════════════════════════════════════════════════════════════
- * Strike V2 — Admin RBAC, Resend.com 2FA OTP & Audit Logging Service
+ * Strike V2 — Admin RBAC, SMTP / Resend 2FA OTP & Audit Logging Service
  *
  * Enforces 3-tier RBAC (super_admin / admin / user) and mandatory 6-digit
- * Email OTP 2FA via Resend.com for all /admin/* and /api/admin/* access.
+ * Email OTP 2FA (SMTP primary via nodemailer, Resend.com fallback) for all
+ * /admin/* and /api/admin/* access.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
+import nodemailer from "nodemailer";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/database/supabase/server";
 import { ADMIN_2FA_COOKIE_NAME } from "@/common/security/admin-session";
 import type { UserProfile, UserRole } from "@/shared/types";
@@ -55,54 +57,151 @@ export async function record_audit_log(params: {
   }
 }
 
-/** Sends a 6-digit 2FA OTP email via Resend.com REST API. */
-async function send_otp_via_resend(toEmail: string, otp: string): Promise<{ sent: boolean; devMode?: boolean }> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const fromEmail = process.env.RESEND_FROM_EMAIL || "Strike Security <onboarding@resend.dev>";
+/** Builds both plain-text and HTML variants to maximize inbox deliverability over SMTP. */
+function build_otp_email_payload(otp: string): { subject: string; text: string; html: string } {
+  return {
+    subject: `Your Strike Admin Security Code: ${otp}`,
+    text: [
+      "Strike Admin Verification",
+      "",
+      `Your 6-digit verification code is: ${otp}`,
+      "This code expires in 5 minutes.",
+      "",
+      "If you did not request this sign-in, please change your password immediately.",
+    ].join("\n"),
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #111;">
+        <h2 style="margin: 0 0 12px;">Strike Admin Verification</h2>
+        <p style="margin: 0 0 16px; color: #444;">Use the 6-digit code below to finish signing in to the Strike Admin Console. This code expires in 5 minutes.</p>
+        <div style="font-size: 32px; font-weight: 800; letter-spacing: 6px; padding: 14px 20px; background: #f4f4f5; border-radius: 10px; text-align: center; margin-bottom: 16px;">${otp}</div>
+        <p style="margin: 0; font-size: 13px; color: #666;">If you did not request this sign-in, please change your password immediately.</p>
+      </div>
+    `,
+  };
+}
 
-  if (!apiKey) {
-    if (process.env.NODE_ENV !== "production") {
-      // Local dev convenience before RESEND_API_KEY is supplied
-      console.log(`\n🔐 [Strike Admin 2FA Dev OTP] Email: ${toEmail} | Code: ${otp} (valid 5 min)\n`);
-      return { sent: true, devMode: true };
-    }
-    return { sent: false };
+/**
+ * Primary 2FA transport: sends a 6-digit OTP email via custom SMTP (Hostinger / SES / etc.).
+ * Port 465 uses implicit TLS; port 587 upgrades cleanly via STARTTLS.
+ */
+async function send_otp_via_smtp(to_email: string, otp: string): Promise<boolean> {
+  const host = process.env.SMTP_HOST?.trim();
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS;
+  if (!host || !user || !pass) {
+    return false;
   }
 
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: [toEmail],
-      subject: `Your Strike Admin Security Code: ${otp}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #111;">
-          <h2 style="margin: 0 0 12px;">Strike Admin Verification</h2>
-          <p style="margin: 0 0 16px; color: #444;">Use the 6-digit code below to finish signing in to the Strike Admin Console. This code expires in 5 minutes.</p>
-          <div style="font-size: 32px; font-weight: 800; letter-spacing: 6px; padding: 14px 20px; background: #f4f4f5; border-radius: 10px; text-align: center; margin-bottom: 16px;">${otp}</div>
-          <p style="margin: 0; font-size: 13px; color: #666;">If you did not request this sign-in, please change your password immediately.</p>
-        </div>
-      `,
-    }),
-    signal: AbortSignal.timeout(15000),
+  const parsed_port = Number(process.env.SMTP_PORT || 465);
+  const port = Number.isFinite(parsed_port) && parsed_port > 0 ? parsed_port : 465;
+  // Hostinger SMTP requires the sender envelope to match the authenticated mailbox.
+  const from_address = process.env.SMTP_FROM?.trim() || `Strike Security <${user}>`;
+  const payload = build_otp_email_payload(otp);
+
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    requireTLS: port === 587,
+    auth: { user, pass },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
   });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    console.error("Resend OTP delivery failed:", res.status, errText);
-    return { sent: false };
+  try {
+    await transporter.sendMail({
+      from: from_address,
+      to: to_email,
+      subject: payload.subject,
+      text: payload.text,
+      html: payload.html,
+    });
+    return true;
+  } catch (err) {
+    console.error("SMTP OTP delivery failed:", err instanceof Error ? err.message : err);
+    return false;
+  } finally {
+    // Release sockets immediately so serverless invocations do not hang.
+    transporter.close();
+  }
+}
+
+/** Fallback 2FA transport: sends a 6-digit OTP email via Resend.com REST API. */
+async function send_otp_via_resend(to_email: string, otp: string): Promise<boolean> {
+  const api_key = process.env.RESEND_API_KEY?.trim();
+  if (!api_key) {
+    return false;
   }
 
-  return { sent: true };
+  const from_email = process.env.RESEND_FROM_EMAIL?.trim() || "Strike Security <onboarding@resend.dev>";
+  const payload = build_otp_email_payload(otp);
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${api_key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: from_email,
+        to: [to_email],
+        subject: payload.subject,
+        text: payload.text,
+        html: payload.html,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!res.ok) {
+      const err_text = await res.text().catch(() => "");
+      console.error("Resend OTP delivery failed:", res.status, err_text);
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    console.error("Resend OTP request failed:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+/** Dispatches Admin 2FA OTP via SMTP first, Resend second, or dev console locally. */
+async function send_admin_otp_email(
+  to_email: string,
+  otp: string,
+): Promise<{ sent: boolean; provider?: "smtp" | "resend" | "dev"; devMode?: boolean }> {
+  const smtp_configured = Boolean(
+    process.env.SMTP_HOST?.trim() && process.env.SMTP_USER?.trim() && process.env.SMTP_PASS,
+  );
+  if (smtp_configured) {
+    const sent = await send_otp_via_smtp(to_email, otp);
+    if (sent) {
+      return { sent: true, provider: "smtp" };
+    }
+  }
+
+  const resend_configured = Boolean(process.env.RESEND_API_KEY?.trim());
+  if (resend_configured) {
+    const sent = await send_otp_via_resend(to_email, otp);
+    if (sent) {
+      return { sent: true, provider: "resend" };
+    }
+  }
+
+  // Only allow local console fallback when no mail provider is configured outside production.
+  if (!smtp_configured && !resend_configured && process.env.NODE_ENV !== "production") {
+    console.log(`\n🔐 [Strike Admin 2FA Dev OTP] Email: ${to_email} | Code: ${otp} (valid 5 min)\n`);
+    return { sent: true, provider: "dev", devMode: true };
+  }
+
+  return { sent: false };
 }
 
 /**
  * Generates a hashed 6-digit OTP challenge for an authenticated admin/super_admin
- * and dispatches it via Resend.com.
+ * and dispatches it via SMTP (primary) or Resend (fallback).
  */
 export async function create_and_send_admin_otp(
   profile: UserProfile,
@@ -130,15 +229,56 @@ export async function create_and_send_admin_otp(
     return { error: "Could not create verification challenge.", status: 500 };
   }
 
-  const delivery = await send_otp_via_resend(profile.email, otp);
+  const delivery = await send_admin_otp_email(profile.email, otp);
   if (!delivery.sent) {
     return {
-      error: "Email verification service (Resend) is not configured yet. Please add RESEND_API_KEY.",
+      error: "Email verification service is not configured or failed to send. Please check SMTP_HOST, SMTP_USER, and SMTP_PASS.",
       status: 503,
     };
   }
 
   return { challenge_id: challenge.id, dev_mode: delivery.devMode };
+}
+
+/** Reads `company_settings.admin_2fa_enabled` (defaults to false — password-only login). */
+export async function is_admin_2fa_enabled(): Promise<boolean> {
+  try {
+    const db = createSupabaseAdminClient();
+    const { data } = await db
+      .from("company_settings")
+      .select("admin_2fa_enabled")
+      .eq("id", "default")
+      .maybeSingle();
+    return data?.admin_2fa_enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Issues a 12-hour server-tracked admin session token (used for password-only or OTP-verified login). */
+export async function issue_admin_session(
+  user_id: string,
+  request: Request,
+): Promise<{ session_token: string; expires_at: string }> {
+  const db = createSupabaseAdminClient();
+  const now_iso = new Date().toISOString();
+  const raw_token = crypto.randomBytes(32).toString("hex");
+  const session_token_hash = sha256(raw_token);
+  const expires_at = new Date(Date.now() + ADMIN_SESSION_TTL_MS).toISOString();
+
+  await db.from("admin_2fa_sessions").insert({
+    user_id,
+    session_token_hash,
+    expires_at,
+    ip_address: get_request_ip(request),
+  });
+
+  await db
+    .from("user_profiles")
+    .update({ last_login_at: now_iso, updated_at: now_iso })
+    .eq("user_id", user_id);
+
+  return { session_token: raw_token, expires_at };
 }
 
 /**
@@ -186,24 +326,7 @@ export async function verify_admin_otp_challenge(
     .update({ consumed_at: nowIso })
     .eq("id", challenge.id);
 
-  // Issue 12-hour verified 2FA session token
-  const rawToken = crypto.randomBytes(32).toString("hex");
-  const session_token_hash = sha256(rawToken);
-  const expires_at = new Date(Date.now() + ADMIN_SESSION_TTL_MS).toISOString();
-
-  await db.from("admin_2fa_sessions").insert({
-    user_id,
-    session_token_hash,
-    expires_at,
-    ip_address: get_request_ip(request),
-  });
-
-  await db
-    .from("user_profiles")
-    .update({ last_login_at: nowIso, updated_at: nowIso })
-    .eq("user_id", user_id);
-
-  return { session_token: rawToken, expires_at };
+  return issue_admin_session(user_id, request);
 }
 
 /**

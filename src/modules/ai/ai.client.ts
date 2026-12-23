@@ -139,7 +139,16 @@ async function callGeminiWithBackoff(
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
- * Anthropic Claude Haiku Client (Primary Provider)
+ * SoftMorphic Amazon Bedrock Gateway Client (Primary Provider — Claude Haiku 5.5)
+ * Routes through /api/bedrock with automatic global -> us failover, prompt
+ * caching, and per-project attribution via `x-client-name: strike`.
+ * ───────────────────────────────────────────────────────────────────────────── */
+const DEFAULT_BEDROCK_GATEWAY_URL = "https://softmorphic.com/api/bedrock";
+const DEFAULT_BEDROCK_MODEL = "claude-haiku-5-5";
+const BEDROCK_MAX_RETRIES = 2;
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Anthropic Claude Direct Client (Secondary Fallback Provider)
  * Calls the Anthropic Messages API directly via fetch (no extra SDK dependency),
  * extracts clean JSON from the response, and returns exact input/output tokens.
  * ───────────────────────────────────────────────────────────────────────────── */
@@ -155,6 +164,83 @@ function extract_json_object(rawText: string): string {
   const end = trimmed.lastIndexOf("}");
   if (start !== -1 && end > start) return trimmed.slice(start, end + 1);
   return trimmed;
+}
+
+async function call_bedrock_gateway<T>(
+  gateway_url: string,
+  api_key: string,
+  model_name: string,
+  params: AiGenerateJsonParams,
+): Promise<{ data: T; model: string; inputTokens?: number; outputTokens?: number } | null> {
+  const system_instruction = params.systemPrompt
+    ? `${params.systemPrompt}\n\nIMPORTANT: Return ONLY a valid raw JSON object with no markdown fences or commentary.`
+    : "Return ONLY a valid raw JSON object.";
+
+  for (let attempt = 0; attempt <= BEDROCK_MAX_RETRIES; attempt++) {
+    const response = await fetch(gateway_url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${api_key}`,
+        "x-client-name": "strike",
+      },
+      body: JSON.stringify({
+        model: model_name,
+        system: system_instruction,
+        prompt: params.userPrompt,
+        maxTokens: 1024,
+        // Omit temperature — deprecated on Claude 5.x and OpenAI reasoning models on Bedrock.
+        // Disable extended thinking & multi-turn continuation for fast, low-cost JSON extraction.
+        thinking: { enabled: false },
+        promptCaching: { enabled: true, ttl: "5m" },
+        autoContinueOnMaxTokens: false,
+        enableFallback: true,
+        metadata: {
+          app: "strike",
+          schema: params.responseSchemaName || "structured_json",
+        },
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (response.ok) {
+      const json = (await response.json()) as {
+        success?: boolean;
+        text?: string;
+        usage?: {
+          inputTokens?: number;
+          outputTokens?: number;
+          cacheReadInputTokens?: number;
+          cacheWriteInputTokens?: number;
+        };
+        routing?: { resolvedKey?: string };
+      };
+      if (!json.text) return null;
+      const parsed = JSON.parse(extract_json_object(json.text)) as T;
+      const total_input_tokens =
+        (json.usage?.inputTokens ?? 0) +
+        (json.usage?.cacheReadInputTokens ?? 0) +
+        (json.usage?.cacheWriteInputTokens ?? 0);
+      return {
+        data: parsed,
+        model: `bedrock/${json.routing?.resolvedKey || model_name}`,
+        inputTokens: total_input_tokens > 0 ? total_input_tokens : json.usage?.inputTokens,
+        outputTokens: json.usage?.outputTokens,
+      };
+    }
+
+    if ((response.status === 429 || response.status >= 500) && attempt < BEDROCK_MAX_RETRIES) {
+      const delay_ms = Math.pow(2, attempt + 1) * 1000 + Math.random() * 800;
+      console.warn(`Bedrock Gateway ${response.status} error, retrying in ${Math.round(delay_ms)}ms`);
+      await new Promise((resolve) => setTimeout(resolve, delay_ms));
+      continue;
+    }
+
+    const err_snippet = await response.text().catch(() => "");
+    console.warn(`Bedrock Gateway error: ${response.status} ${response.statusText}`, err_snippet.slice(0, 200));
+    return null;
+  }
+  return null;
 }
 
 async function call_anthropic_claude<T>(
@@ -227,7 +313,24 @@ export async function generateStructuredAiJson<T>(
 ): Promise<{ data: T; model: string; inputTokens?: number; outputTokens?: number }> {
   const env = getServerEnv();
 
-  // 1. Primary: Anthropic Claude Haiku (when ANTHROPIC_API_KEY is configured)
+  // 1. Primary: SoftMorphic Amazon Bedrock Gateway (Claude Haiku 5.5 default)
+  if (env.BEDROCK_API_KEY) {
+    await acquireConcurrencySlot();
+    try {
+      const gateway_url = env.BEDROCK_GATEWAY_URL || DEFAULT_BEDROCK_GATEWAY_URL;
+      const model_name = env.BEDROCK_MODEL || DEFAULT_BEDROCK_MODEL;
+      const bedrock_result = await call_bedrock_gateway<T>(gateway_url, env.BEDROCK_API_KEY, model_name, params);
+      if (bedrock_result) {
+        return bedrock_result;
+      }
+    } catch (bedrock_err) {
+      console.warn("Bedrock Gateway call failed:", bedrock_err);
+    } finally {
+      releaseConcurrencySlot();
+    }
+  }
+
+  // 2. Fallback: Direct Anthropic Claude Haiku (when ANTHROPIC_API_KEY is configured)
   if (env.ANTHROPIC_API_KEY) {
     await acquireConcurrencySlot();
     try {
@@ -348,6 +451,6 @@ export async function generateStructuredAiJson<T>(
     }
   }
 
-  throw new Error("No configured AI provider succeeded. Ensure ANTHROPIC_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY is valid.");
+  throw new Error("No configured AI provider succeeded. Ensure BEDROCK_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY is valid.");
 }
 /* ══════ The AI Client ends here ══════ */

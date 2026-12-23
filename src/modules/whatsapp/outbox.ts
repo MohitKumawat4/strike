@@ -4,6 +4,7 @@ import { getPipelineControls, afterResume } from "@/common/pipeline-controls";
 import { sendStrikeEmailAlert, type StrikeEmailAlertParams, WhatsAppHttpError } from "./whatsapp";
 import { logLayerError } from "@/common/logging/layer-logger";
 import { check_whatsapp_quota, consume_whatsapp_alert } from "@/modules/billing/credits.service";
+import { is_within_quiet_hours, type QuietHoursConfig } from "@/shared/credits";
 
 export function providerMessageId(result: unknown): string | null {
     const r = result as {
@@ -34,6 +35,8 @@ export function providerMessageId(result: unknown): string | null {
 /** Uncertain sends are never automatically retried. Provider receipts reconcile them. */
 export async function runDeliveryOutbox(db: SupabaseClient, userId?: string, maxItems = 15) {
     const owner = randomUUID();
+    // Track quiet-hours-deferred rows in this batch so we never spin on the same pending row
+    const deferred_ids = new Set<string>();
     let processed = 0;
     let accepted = 0;
     let skipped = 0;
@@ -46,6 +49,11 @@ export async function runDeliveryOutbox(db: SupabaseClient, userId?: string, max
         const item = data?.[0];
         if (!item)
             break; // No more items in outbox
+
+        if (deferred_ids.has(item.id)) {
+            await db.from("delivery_outbox").update({ status: "pending", lease_owner: null, lease_expires_at: null }).eq("id", item.id).eq("lease_owner", owner);
+            break;
+        }
 
         processed++;
         let attempted = false;
@@ -60,6 +68,26 @@ export async function runDeliveryOutbox(db: SupabaseClient, userId?: string, max
         const prefs = s.notification_preferences || {};
             if (!getPipelineControls(prefs).send_whatsapp || prefs.notify_on_important === false || s.whatsapp_destination !== item.destination || !afterResume(m.received_at, prefs.deliver_after) || Date.now() - Date.parse(m.received_at) > 86400000) {
                 await db.from("delivery_outbox").update({ status: "skipped", error_code: "DELIVERY_POLICY_CHANGED", lease_owner: null, lease_expires_at: null }).eq("id", item.id).eq("lease_owner", owner).throwOnError();
+                skipped++;
+                continue;
+            }
+
+            // V2 Quiet Hours Guard: defer pending alerts cleanly until quiet hours end
+            const quiet_hours = prefs.quiet_hours as QuietHoursConfig | undefined;
+            if (is_within_quiet_hours(quiet_hours)) {
+                deferred_ids.add(item.id);
+                await db
+                    .from("delivery_outbox")
+                    .update({
+                        status: "pending",
+                        error_code: "QUIET_HOURS_DEFERRED",
+                        lease_owner: null,
+                        lease_expires_at: null,
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq("id", item.id)
+                    .eq("lease_owner", owner)
+                    .throwOnError();
                 skipped++;
                 continue;
             }

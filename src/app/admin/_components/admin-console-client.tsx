@@ -203,6 +203,8 @@ type OverviewPayload = {
     visitor_devices: Array<{ device: string; count: number }>;
   };
   mailboxes?: MailboxHealthRow[];
+  mini_app_votes?: Array<{ id: string; label: string; votes: number; pct: number }>;
+  mini_app_voters?: number;
   recent_visitors: SiteVisitorRecord[];
   notices: SiteNotice[];
   plans: PlanConfig[];
@@ -341,6 +343,7 @@ export function AdminConsoleClient({
     terms_url: "/terms",
     maintenance_mode: false,
     maintenance_message: "",
+    admin_2fa_enabled: false,
   });
 
   // Custom ConfirmModal state
@@ -384,6 +387,7 @@ export function AdminConsoleClient({
               terms_url: ov.company.terms_url,
               maintenance_mode: ov.company.maintenance_mode,
               maintenance_message: ov.company.maintenance_message || "",
+              admin_2fa_enabled: ov.company.admin_2fa_enabled === true,
             });
           }
           const nextDrafts: Record<string, PlanDraft> = {};
@@ -1810,6 +1814,64 @@ export function AdminConsoleClient({
                           ))}
                         </div>
                       )}
+                    </div>
+                  </section>
+
+                  {/* Row 4: Mini App "Notify Me" Demand Votes */}
+                  <section className="adm-grid-12">
+                    <div className="adm-card adm-col-12">
+                      <div className="adm-card-head">
+                        <div>
+                          <h2 className="adm-card-title">
+                            <Sparkles size={16} /> Mini App Demand (&ldquo;Notify Me&rdquo; Votes)
+                          </h2>
+                          <p className="adm-card-sub">
+                            Live user interest from the client Mini Apps hub — prioritize what to build first
+                          </p>
+                        </div>
+                        <span className="adm-pill adm-pill-lime">
+                          {overview.mini_app_voters ?? 0} {(overview.mini_app_voters ?? 0) === 1 ? "voter" : "voters"}
+                        </span>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+                        {(overview.mini_app_votes || []).map((item, idx) => (
+                          <div
+                            key={item.id}
+                            style={{
+                              padding: "12px 14px",
+                              borderRadius: 12,
+                              border: "1px solid var(--line-subtle)",
+                              background: "var(--surface-muted)",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 8,
+                            }}
+                          >
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                              <span style={{ fontSize: 13, fontWeight: 650, color: "var(--ink)" }}>
+                                {idx === 0 && item.votes > 0 ? `#1 · ${item.label}` : item.label}
+                              </span>
+                              <span className={`adm-pill ${item.votes > 0 ? "adm-pill-ok" : "adm-pill-muted"}`}>
+                                {item.votes} {item.votes === 1 ? "vote" : "votes"}
+                              </span>
+                            </div>
+                            <div style={{ height: 6, borderRadius: 999, background: "var(--line)", overflow: "hidden" }}>
+                              <div
+                                style={{
+                                  height: "100%",
+                                  width: `${item.pct}%`,
+                                  background: idx === 0 && item.votes > 0 ? "#506b38" : "#97b275",
+                                  borderRadius: 999,
+                                  transition: "width 0.3s ease",
+                                }}
+                              />
+                            </div>
+                            <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                              {item.pct}% share of all votes
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </section>
                 </>
@@ -3412,21 +3474,21 @@ export function AdminConsoleClient({
                             <span className="adm-pill adm-pill-ok">Connected</span>
                           </div>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                            <span style={{ color: "var(--muted)" }}>Claude Haiku AI</span>
+                            <span style={{ color: "var(--muted)" }}>Claude Haiku 5.5 AI</span>
                             <span className={`adm-pill ${overview?.anthropic_configured ? "adm-pill-ok" : "adm-pill-warn"}`}>
                               {overview?.anthropic_configured ? "Configured" : "Awaiting API Key"}
                             </span>
                           </div>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                            <span style={{ color: "var(--muted)" }}>SMTP Mailer</span>
+                            <span style={{ color: "var(--muted)" }}>SMTP Mailer (Primary)</span>
                             <span className={`adm-pill ${overview?.smtp_configured ? "adm-pill-ok" : "adm-pill-warn"}`}>
                               {overview?.smtp_configured ? "Configured" : "Not Set Yet"}
                             </span>
                           </div>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                            <span style={{ color: "var(--muted)" }}>Resend.com 2FA OTP</span>
-                            <span className={`adm-pill ${overview?.resend_configured ? "adm-pill-ok" : "adm-pill-warn"}`}>
-                              {overview?.resend_configured ? "Configured" : "Dev OTP Active"}
+                            <span style={{ color: "var(--muted)" }}>Resend.com (Fallback)</span>
+                            <span className={`adm-pill ${overview?.resend_configured ? "adm-pill-ok" : overview?.smtp_configured ? "adm-pill-muted" : "adm-pill-warn"}`}>
+                              {overview?.resend_configured ? "Configured" : overview?.smtp_configured ? "Optional" : "Dev OTP Active"}
                             </span>
                           </div>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -3434,11 +3496,79 @@ export function AdminConsoleClient({
                             <span className="adm-pill adm-pill-lime">{initialProfile.role}</span>
                           </div>
                         </div>
-                        {!overview?.resend_configured && (
+                        {!overview?.smtp_configured && !overview?.resend_configured && (
                           <p style={{ margin: 0, fontSize: 11.5, color: "var(--muted)", lineHeight: 1.5, padding: "8px 10px", borderRadius: 8, background: "var(--surface-muted)" }}>
-                            Add <code>RESEND_API_KEY</code> and <code>RESEND_FROM_EMAIL</code> in your environment to deliver 2FA codes via email in production.
+                            Add <code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code>, and <code>SMTP_FROM</code> in your environment to deliver 2FA codes via email in production.
                           </p>
                         )}
+                      </div>
+
+                      {/* Admin 2FA (Optional Email OTP Toggle — Default OFF) */}
+                      <div
+                        className="adm-card"
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                          <div>
+                            <h2 className="adm-card-title">
+                              <KeyRound size={16} /> Admin Login 2FA (Email OTP)
+                            </h2>
+                            <p className="adm-card-sub">
+                              {companyForm.admin_2fa_enabled
+                                ? "Required on every admin sign-in"
+                                : "Off by default — email & password only"}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={companyForm.admin_2fa_enabled}
+                            aria-label="Toggle Admin Login 2FA OTP"
+                            data-on={String(companyForm.admin_2fa_enabled)}
+                            className="adm-switch"
+                            disabled={!isSuperAdmin}
+                            onClick={() => {
+                              const nextEnabled = !companyForm.admin_2fa_enabled;
+                              const nextPayload = { ...companyForm, admin_2fa_enabled: nextEnabled };
+                              askConfirm(
+                                nextEnabled ? "Enable Admin Email OTP 2FA?" : "Disable Admin Email OTP 2FA?",
+                                nextEnabled
+                                  ? "Every Admin and Super Admin will be required to enter a 6-digit email verification code when signing in."
+                                  : "Admins will sign in directly with their email and password without an email OTP step.",
+                                async () => {
+                                  const r = await fetch("/api/admin/settings", {
+                                    method: "PATCH",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify(nextPayload),
+                                  });
+                                  if (r.ok) {
+                                    setCompanyForm(nextPayload);
+                                    showNotice(
+                                      nextEnabled
+                                        ? "Admin Email OTP 2FA enabled."
+                                        : "Admin Email OTP 2FA disabled (password-only login active).",
+                                      "success",
+                                    );
+                                  } else {
+                                    showNotice("Failed to update Admin 2FA setting.", "error");
+                                  }
+                                },
+                              );
+                            }}
+                          >
+                            <span className="adm-switch-thumb" />
+                          </button>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
+                          <span style={{ color: "var(--muted)" }}>Current Login Mode</span>
+                          <span className={`adm-pill ${companyForm.admin_2fa_enabled ? "adm-pill-ok" : "adm-pill-muted"}`}>
+                            {companyForm.admin_2fa_enabled ? "Password + Email OTP" : "Password Only"}
+                          </span>
+                        </div>
                       </div>
 
                       <div

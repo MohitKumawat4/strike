@@ -225,6 +225,34 @@ export async function consume_ai_credit(
   }
 }
 
+/** Resolves the user's dynamic max_mailboxes limit from plan_configs (fallback 3). */
+export async function get_user_max_mailboxes(
+  db: SupabaseClient,
+  user_id: string,
+): Promise<number> {
+  try {
+    const { data: sub } = await db
+      .from("user_subscriptions")
+      .select("plan_code")
+      .eq("user_id", user_id)
+      .maybeSingle();
+
+    const plan_code = sub?.plan_code || DEFAULT_FREE_TRIAL_CONFIG.code;
+    const { data: plan } = await db
+      .from("plan_configs")
+      .select("max_mailboxes")
+      .eq("code", plan_code)
+      .maybeSingle();
+
+    const parsed = Number(plan?.max_mailboxes);
+    return Number.isFinite(parsed) && parsed > 0
+      ? parsed
+      : DEFAULT_FREE_TRIAL_CONFIG.max_mailboxes;
+  } catch {
+    return DEFAULT_FREE_TRIAL_CONFIG.max_mailboxes;
+  }
+}
+
 /** Checks whether the user has remaining WhatsApp alert allowance on their active plan. */
 export async function check_whatsapp_quota(
   db: SupabaseClient,

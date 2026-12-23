@@ -26,6 +26,21 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Please sign in to view your emails." }, { status: 401 });
   }
 
+  // Enforce global Maintenance Mode on client email browsing API (admins retain access)
+  const db_check = createSupabaseAdminClient();
+  const [company_res, profile_res] = await Promise.all([
+    db_check.from("company_settings").select("maintenance_mode").eq("id", "default").maybeSingle(),
+    db_check.from("user_profiles").select("role").eq("user_id", auth.user.id).maybeSingle(),
+  ]);
+  const is_admin_role =
+    profile_res.data?.role === "admin" || profile_res.data?.role === "super_admin";
+  if (company_res.data?.maintenance_mode === true && !is_admin_role) {
+    return NextResponse.json(
+      { error: "Strike is currently undergoing scheduled maintenance. Please check back shortly." },
+      { status: 503 },
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const parsed = email_query_schema.safeParse({
     from: searchParams.get("from") || undefined,

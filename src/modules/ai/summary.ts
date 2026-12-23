@@ -19,6 +19,7 @@ export type SummaryInputParams = {
   recipient?: string;
   snippet?: string;
   bodyText?: string;
+  summaryStyle?: "brief" | "standard" | "detailed";
 };
 
 const SUMMARY_PROMPT_VERSION = "v1.0.0";
@@ -53,13 +54,20 @@ export async function summarizeEmailWithAi(
     ? (params.bodyText.includes("<") ? convertHtmlToCleanText(params.bodyText) : decodeHtmlEntities(params.bodyText))
     : cleanSnippet;
 
+  const summary_length_guide =
+    params.summaryStyle === "brief"
+      ? "A crisp 1-sentence summary capturing only the single most important takeaway."
+      : params.summaryStyle === "detailed"
+      ? "A thorough 4-5 sentence summary covering full context, key numbers/dates, and next steps."
+      : "A clear, crisp 2-3 sentence summary explaining what this email is about and what is needed.";
+
   const systemPrompt = `You are Strike's Executive Email Summarizer.
 Your goal is to extract the core essence and any actionable to-dos from this email thread.
 Write the summary in direct, natural language without prepending "Executive summary:" or "Summary:".
 
 Output MUST be a valid JSON object matching this schema:
 {
-  "summary_text": "A clear, crisp 2-3 sentence summary explaining what this email is about and what is needed.",
+  "summary_text": "${summary_length_guide}",
   "extracted_items": [
     {
       "action": "Specific action item or task required",

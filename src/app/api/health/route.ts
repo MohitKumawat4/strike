@@ -25,13 +25,17 @@ export async function GET() {
     services: {
       database: { status: "error" },
       aiEngine: {
-        // Keep reported model name aligned with candidateModels in ai.client.ts
-        provider: env.GEMINI_API_KEY
+        // Keep reported model name aligned with primary provider order in ai.client.ts
+        provider: env.BEDROCK_API_KEY
+          ? `bedrock (${env.BEDROCK_MODEL || "claude-haiku-5-5"})`
+          : env.ANTHROPIC_API_KEY
+          ? `anthropic (${env.ANTHROPIC_MODEL || "claude-haiku-4-5-20251001"})`
+          : env.GEMINI_API_KEY
           ? "google-gemini (gemini-3.8-flash)"
           : env.OPENAI_API_KEY
           ? "openai (gpt-4o-mini)"
           : "heuristic-fallback",
-        configured: Boolean(env.GEMINI_API_KEY || env.OPENAI_API_KEY),
+        configured: Boolean(env.BEDROCK_API_KEY || env.ANTHROPIC_API_KEY || env.GEMINI_API_KEY || env.OPENAI_API_KEY),
       },
       googlePubSub: {
         configured: Boolean(env.GOOGLE_PUBSUB_TOPIC),

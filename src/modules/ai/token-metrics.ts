@@ -19,6 +19,12 @@ export const PRICING_USD_PER_1M_OUTPUT_TOKENS = 0.30;
 
 // Model-specific pricing table (USD per 1M input / output tokens)
 const MODEL_PRICING_USD_PER_1M: Array<{ match: string; input: number; output: number }> = [
+  // SoftMorphic Amazon Bedrock Gateway (Global tier, Dec 2026 rate card)
+  { match: "claude-haiku-5", input: 0.1, output: 0.5 },
+  { match: "claude-sonnet-5", input: 2.0, output: 10.0 },
+  { match: "claude-opus-5", input: 4.0, output: 20.0 },
+  { match: "gpt-6-luna", input: 0.1, output: 0.5 },
+  // Direct Anthropic / legacy fallbacks
   { match: "claude-haiku-4", input: 1.0, output: 5.0 },
   { match: "claude-3-5-haiku", input: 0.8, output: 4.0 },
   { match: "claude-3-haiku", input: 0.25, output: 1.25 },
@@ -79,7 +85,7 @@ export async function recordAiTelemetry(
     outputTokens: number;
   }
 ): Promise<void> {
-  const { costUsd, costInr } = calculateTokenCost(params.inputTokens, params.outputTokens);
+  const { costUsd, costInr } = calculateTokenCost(params.inputTokens, params.outputTokens, params.model);
 
   const { error } = await db.from("ai_telemetry").insert({
     user_id: params.userId,

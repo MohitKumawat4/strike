@@ -89,6 +89,19 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
       };
     }
 
+    // V2 Unified 150-Email Trial Cutoff: halt regular WhatsApp alerts once trial expires or allowance is exhausted
+    const { get_user_subscription } = await import("@/modules/billing/credits.service");
+    const { usage } = await get_user_subscription(db, message.user_id);
+    if (usage && (usage.is_trial_expired || usage.ai_credits_remaining <= 0)) {
+      return {
+        success: true,
+        messageStatus: message.processing_status,
+        metadata: {
+          reason: usage.is_trial_expired ? "trial_expired" : "trial_limit_reached",
+        },
+      };
+    }
+
     // Fetch the persisted summary and AI triage from the database
     const { data: summary, error: summaryErr } = await db
       .from("summaries")
@@ -107,6 +120,12 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
     // Determine whether to use AI summary text or raw email preview
     const useRawPreview = !context.controls.use_ai || !summary?.summary_text;
     const items = summary?.extracted_items;
+    const pref_record = prefs as Record<string, unknown>;
+    const include_action_items = pref_record.include_action_items !== false;
+    const include_gmail_labels = pref_record.include_gmail_labels !== false;
+    const resolved_items = Array.isArray(items)
+      ? items
+      : ((items as Record<string, unknown>)?.action_items as unknown[]) || [];
 
     return {
       success: true,
@@ -125,12 +144,12 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
             : undefined,
           category: ai?.category,
           importance: ai?.importance,
-          actionItems: Array.isArray(items)
-            ? items
-            : (items as Record<string, unknown>)?.action_items || [],
+          actionItems: include_action_items ? resolved_items : [],
           emailMessageId: message.id,
           userId: message.user_id,
-          gmailLabels: message.labels,
+          gmailLabels: include_gmail_labels ? message.labels : [],
+          includeActionItems: include_action_items,
+          includeGmailLabels: include_gmail_labels,
         },
       },
     };

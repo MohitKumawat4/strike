@@ -59,6 +59,11 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
 
     // Dynamic import to avoid loading AI module at startup
     const { triageEmailWithAi } = await import("@/modules/ai/triage");
+    const prefs = (settings?.notification_preferences || {}) as Record<string, unknown>;
+    const summary_style =
+      prefs.summary_style === "brief" || prefs.summary_style === "detailed"
+        ? prefs.summary_style
+        : "standard";
 
     const result = await triageEmailWithAi({
       subject: message.subject,
@@ -67,6 +72,7 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
       snippet: message.snippet,
       bodyText: message.body_text,
       userCustomRules: settings?.custom_priority_rules,
+      summaryStyle: summary_style,
     });
 
     // Deduct 1 AI credit for the single-pass triage + summary

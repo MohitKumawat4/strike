@@ -4,6 +4,7 @@ import { createSupabaseServerClient, createSupabaseAdminClient } from "@/databas
 import { exchangeCodeAndFetchProfile } from "@/modules/email/providers/gmail/gmail.client";
 import { encryptToken } from "@/common/crypto/encryption";
 import { GMAIL_READONLY_SCOPE } from "@/modules/email/providers/gmail/gmail.constants";
+import { get_user_max_mailboxes } from "@/modules/billing/credits.service";
 
 export async function GET(request: NextRequest) {
   const cookieStore = await cookies();
@@ -49,6 +50,28 @@ export async function GET(request: NextRequest) {
   try {
     // Exchange authorization code for tokens and mailbox details
     const { tokens, emailAddress } = await exchangeCodeAndFetchProfile(code);
+
+    // Server-side mailbox cap check (allow reconnecting an existing mailbox, block adding beyond plan cap)
+    const admin_db = createSupabaseAdminClient();
+    const [max_mailboxes, existing_accounts_res] = await Promise.all([
+      get_user_max_mailboxes(admin_db, user.id),
+      admin_db
+        .from("email_accounts")
+        .select("id, email_address")
+        .eq("user_id", user.id),
+    ]);
+    const existing_accounts = existing_accounts_res.data || [];
+    const already_connected = existing_accounts.some(
+      (acc) => acc.email_address.toLowerCase() === emailAddress.toLowerCase(),
+    );
+    if (!already_connected && existing_accounts.length >= max_mailboxes) {
+      dashboardUrl.searchParams.set("tab", "accounts");
+      dashboardUrl.searchParams.set(
+        "error",
+        `Your current plan supports up to ${max_mailboxes} connected Gmail accounts. Disconnect an existing mailbox before adding a new one.`,
+      );
+      return NextResponse.redirect(dashboardUrl);
+    }
 
     if (!tokens.refresh_token) {
       dashboardUrl.searchParams.set("error", "Google did not provide a refresh token. Try disconnecting and reconnecting.");

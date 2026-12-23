@@ -99,4 +99,73 @@
 | **V2 Phase 5** | Super Admin & Admin Panel + Resend.com 2FA OTP + Per-Client Error Logs | Completed |
 | **V2 Phase 6** | E2E Verification, Zero-Dev-Leak Audit, Responsive QA (Mobile → TV) & Mobile Handoff | Completed |
 
-*Last Updated: 2026-11-25 | Current State: Strike V2 Complete (All Phases 0–6 Verified) — Ready for Launch & React Native Mobile Phase*
+---
+
+## Strike V2 — Production Launch & Gap-Closure To-Do Checklist
+
+Track every remaining technical, infrastructure, and verification gap required to take Strike from `feat/v2-admin-pricing` to a full-scale public launch. Check off each item as it is cleared.
+
+### P0 — Launch Blockers (Must Clear Before Public Users)
+
+#### 1. AI Provider (Bedrock Gateway — Claude Haiku 5.5) & Token Verification
+- [x] **AI-1** Wire SoftMorphic Amazon Bedrock Gateway (`claude-haiku-5-5`, `$0.10/$0.50` per 1M) as primary provider in `src/modules/ai/ai.client.ts` & `src/modules/ai/token-metrics.ts` (direct Anthropic / Gemini / OpenAI fallbacks)
+- [x] **AI-2** Update `strike_finish_job` in Supabase to persist real `input_tokens` & `output_tokens` into `ai_results`
+- [x] **AI-3** Add live `BEDROCK_API_KEY` (default `claude-haiku-5-5` via `https://softmorphic.com/api/bedrock`) to `.env.local` *(sync to Vercel in `HOST-1`)*
+- [x] **AI-4** Verified live Claude Haiku 5.5 JSON triage (`174` in / `159` out tokens, `₹0.0084` cost) — real token counts & INR/USD spend ready for Admin **Expenses & Profit** tab
+
+#### 2. SMTP Server (Auth & Admin 2FA Emails)
+- [x] **SMTP-1** Add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` to `src/config/server-env.ts` & `.env.example`
+- [x] **SMTP-2** Create Hostinger mailbox `strike@mohitkumawat.in` (SPF, DKIM, MX, DMARC live on Hostinger DNS) and add `SMTP_*` env vars to `.env.local` *(sync to Vercel in `HOST-1`)*
+- [x] **SMTP-3** Wire `nodemailer` SMTP transport into `src/modules/admin/admin-auth.service.ts` for Admin 2FA OTP emails (SMTP primary, Resend fallback)
+- [x] **SMTP-4** Configure the same SMTP credentials in **Supabase Dashboard → Authentication → SMTP Settings** (removes 2 emails/hr free limit)
+- [x] **SMTP-5** Set a strong 64-char `ADMIN_2FA_SECRET` in `.env.local` *(sync to Vercel in `HOST-1`)*
+- [x] **SMTP-6** Verified live Hostinger SMTP (`smtp.hostinger.com:465`) & Supabase Auth `/auth/v1/otp` (`HTTP 200`) email delivery to `mohitkumawatwork@gmail.com`
+
+#### 3. Subdomain Hosting & DNS (`strike.mohitkumawat.in`)
+- [x] **HOST-1** Pushed all 10 V2 Config env vars (`BEDROCK_API_KEY`, `BEDROCK_GATEWAY_URL`, `BEDROCK_MODEL`, `SMTP_*`, `ADMIN_2FA_SECRET`, `NEXT_PUBLIC_SENTRY_DSN`) to Vercel project `mohitkumawatwork-9373/strike` (`production`, `preview`, `development`) *(add `SENTRY_AUTH_TOKEN` later for source map uploads)*
+- [x] **HOST-2** Configure `strike.mohitkumawat.in` DNS CNAME + preserve `jewellery`, `www`, `@`, `santrams`, and Hostinger email records, and switch `mohitkumawat.in` nameservers cleanly to Hostinger
+- [x] **HOST-3** Verify HTTPS/SSL certificate is active on `https://strike.mohitkumawat.in` (`HTTP/2 200`, `/api/health` healthy)
+- [ ] **HOST-4** Update **Supabase → Auth → URL Configuration** (`Site URL` & `Redirect URLs`) to `https://strike.mohitkumawat.in/**`
+- [ ] **HOST-5** Update `GOOGLE_OAUTH_REDIRECT_URI` to `https://strike.mohitkumawat.in/api/auth/google/callback`
+
+#### 4. Google Cloud Console OAuth Verification (Remove Red "Unverified App" Warning)
+- [x] **GGL-1** Publish Privacy Policy with mandatory *Google API Services User Data Policy (Limited Use)* disclosure (`src/app/privacy/page.tsx`)
+- [x] **GGL-2** Verify domain ownership of `mohitkumawat.in` in **Google Search Console** (`sc-domain:mohitkumawat.in` verified via Hostinger TXT record)
+- [x] **GGL-3** Add live subdomain redirect URI & `mohitkumawat.in` authorized domain in **Google Cloud Console → OAuth Consent Screen & Credentials**
+- [x] **GGL-4** Switch OAuth Consent Screen Publishing Status from **Testing → In Production** (Branding verified & published)
+- [ ] **GGL-5** Record 2-minute YouTube demo video showing OAuth consent screen, `gmail.readonly` scope, and live Strike summaries
+- [ ] **GGL-6** Submit Google Restricted Scope Verification & complete **CASA Tier 2 Security Assessment**
+- [ ] **GGL-7** Point **Google Cloud Pub/Sub push subscription** to `https://<subdomain>.mohitkumawat.in/api/webhooks/google-pubsub` and set `GOOGLE_PUBSUB_AUDIENCE` + `GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL`
+
+#### 5. Meta WhatsApp Business API Production Readiness
+- [ ] **WA-1** Switch Meta App from **Development → Live** mode so any user phone number can receive alerts
+- [ ] **WA-2** Replace temporary token with a **Permanent System User Access Token** (`WHATSAPP_ACCESS_TOKEN`) in Meta Business Manager
+- [ ] **WA-3** Confirm Meta Business Verification & active payment method for India utility/service alerts (`₹0.136/msg`)
+- [ ] **WA-4** Confirm `URGENT_EMAIL_ALERT` and `GREETINGS_24H_WINDOW` templates are **Approved** and webhook points to live production URL
+
+---
+
+### P1 — Backend Wiring & Production Reliability Gaps
+
+- [x] **CODE-1** Wire `summary_style` (`brief`/`standard`/`detailed`), `include_action_items`, and `include_gmail_labels` from `user_settings` into `triage.ts`, `summary.ts`, `delivery.checkpoint.ts`, and `whatsapp.ts`
+- [x] **CODE-2** Enforce `quiet_hours` (`enabled`, `start`, `end`, `briefing_time`) via shared `src/shared/credits.ts` helpers in `outbox.ts` (loop-safe deferral) and `/api/cron/daily-briefing`
+- [x] **CODE-3** Enforce `max_mailboxes` limit server-side in `src/app/api/auth/google/route.ts` and `callback/route.ts` (allowing reconnect of existing mailboxes)
+- [x] **CODE-4** Enforce unified 150-email trial cutoff in `delivery.checkpoint.ts` (halts regular alerts cleanly once trial expires or allowance is exhausted)
+- [ ] **CODE-5** Set up 1–2 minute worker scheduling via **Google Cloud Scheduler** (or Vercel Pro cron) calling `/api/cron/worker` with `CRON_SECRET`
+- [x] **CODE-6** Enforce `company_settings.maintenance_mode` on client dashboard (`dashboard-view.tsx`) and `/api/v1/emails` while keeping `/admin` accessible
+- [x] **CODE-7** Surface real aggregated **Mini App `"Notify Me"` vote counts** inside the Admin Console (`overview/route.ts` + Overview tab)
+- [x] **CODE-8** Verified `/api/v1/visitors/track` fires cleanly via `TopNoticeStrip` on `/`, `/pricing`, and `/dashboard` with matching `visitor_track_schema`
+- [ ] **CODE-9** Audited 8 confirmed-unused legacy V1 tab files (`analytics-tab.tsx`, `error-logs-tab.tsx`, `inbox-view.ts`, `inbox-workspace.module.css`, `inbox-workspace.tsx`, `messages-tab.tsx`, `pipeline-controls.tsx`, `processing-tab.tsx`) — ready to delete on your confirmation
+
+---
+
+### P2 — Commercial Scale & Post-Launch Phases
+
+- [ ] **GROW-1** Integrate **Razorpay** (UPI AutoPay Monthly Subscriptions + Email Top-Up Packs + `/api/webhooks/razorpay`)
+- [ ] **GROW-2** Add production error monitoring (Sentry / Vercel log drain) & uptime check on `/api/health`
+- [ ] **GROW-3** Build and launch the #1 user-voted **Mini App** (e.g., *Bill & Subscription Radar* or *OTP Quick-Vault*)
+- [ ] **GROW-4** Add remaining mobile `/api/v1/emails/[id]`, `/api/v1/settings`, and `/api/v1/accounts` endpoints
+- [ ] **GROW-5** Start **React Native (Google Play Store)** app reusing `src/shared/`
+- [ ] **GROW-6** Final E2E QA on `feat/v2-admin-pricing` and merge into `main`
+
+*Last Updated: 2026-12-22 | Branch: `feat/v2-admin-pricing` — Production Launch Checklist Active*

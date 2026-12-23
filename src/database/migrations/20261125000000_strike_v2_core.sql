@@ -205,6 +205,7 @@ create table if not exists public.company_settings (
   terms_url text not null default '/terms',
   maintenance_mode boolean not null default false,
   maintenance_message text,
+  admin_2fa_enabled boolean not null default false,
   updated_by uuid references auth.users(id) on delete set null,
   updated_at timestamptz not null default now()
 );

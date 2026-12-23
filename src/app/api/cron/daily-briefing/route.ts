@@ -3,6 +3,7 @@ import { saveUserSettings } from "@/database/user-settings";
 import { type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/database/supabase/server";
 import { sendGreetings24hTemplate } from "@/modules/whatsapp/templates";
+import { is_briefing_time_ready, type QuietHoursConfig } from "@/shared/credits";
 
 export const runtime = "nodejs";
 
@@ -85,6 +86,12 @@ async function handleDailyBriefing(req: NextRequest) {
       const isDue = Date.now() - lastTemplateSentAt >= twentyHoursMs;
 
       if (!isDue) {
+        continue;
+      }
+
+      // Respect user-configured quiet hours and morning briefing window
+      const quiet_hours = prefs.quiet_hours as QuietHoursConfig | undefined;
+      if (!is_briefing_time_ready(quiet_hours)) {
         continue;
       }
 

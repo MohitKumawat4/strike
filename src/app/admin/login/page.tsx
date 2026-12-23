@@ -40,9 +40,27 @@ export default function AdminLoginPage() {
       }
 
       const res = await fetch("/api/admin/auth/request-otp", { method: "POST" });
-      const data = (await res.json()) as { challenge_id?: string; message?: string; error?: string };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        requires_otp?: boolean;
+        challenge_id?: string;
+        message?: string;
+        error?: string;
+      };
 
-      if (!res.ok || !data.challenge_id) {
+      if (!res.ok) {
+        setError(data.error || "Could not sign in to the Admin Console.");
+        return;
+      }
+
+      // Direct password sign-in when Admin 2FA OTP is turned OFF in Admin Settings (default)
+      if (data.requires_otp === false && data.ok) {
+        router.replace("/admin");
+        router.refresh();
+        return;
+      }
+
+      if (!data.challenge_id) {
         setError(data.error || "Could not send verification code.");
         return;
       }
@@ -111,7 +129,7 @@ export default function AdminLoginPage() {
             }}
           >
             <ShieldCheck size={13} />
-            Admin 2FA
+            {step === "otp" ? "Admin 2FA" : "Admin Access"}
           </span>
         </div>
 
@@ -124,8 +142,8 @@ export default function AdminLoginPage() {
           </h1>
           <p style={{ margin: 0, fontSize: "0.86rem", color: "#5f6a56", lineHeight: 1.5 }}>
             {step === "credentials"
-              ? "Sign in with your administrator credentials. A 6-digit email verification code is required."
-              : "Enter the 6-digit verification code to unlock your 12-hour elevated admin session."}
+              ? "Sign in with your administrator email and password."
+              : "Enter the 6-digit verification code sent to your email to unlock your admin session."}
           </p>
         </div>
 
@@ -233,7 +251,7 @@ export default function AdminLoginPage() {
                 gap: 8,
               }}
             >
-              <span>{loading ? "Verifying credentials…" : "Continue to Email OTP"}</span>
+              <span>{loading ? "Signing in…" : "Sign In to Admin Console"}</span>
               <ArrowRight size={16} />
             </button>
           </form>

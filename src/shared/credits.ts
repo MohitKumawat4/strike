@@ -15,8 +15,76 @@ export const DEFAULT_FREE_TRIAL_CONFIG = {
   ai_credit_limit: 150,
   whatsapp_alert_limit: 100,
   daily_ai_cap: 35,
-  max_mailboxes: 2,
+  max_mailboxes: 3,
 } as const;
+
+export interface QuietHoursConfig {
+  enabled?: boolean;
+  start?: string;
+  end?: string;
+  briefing_time?: string;
+  timezone_offset_minutes?: number;
+}
+
+/** Parses an HH:MM 24-hour clock string into minutes since midnight, or null if invalid. */
+function parse_hhmm_to_minutes(hhmm?: string | null): number | null {
+  if (!hhmm || typeof hhmm !== "string") return null;
+  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/** Computes current local minutes since midnight using a fixed offset (defaults to IST +05:30). */
+function get_local_minutes_of_day(now: Date, tz_offset_minutes = 330): number {
+  const shifted = new Date(now.getTime() + tz_offset_minutes * 60_000);
+  return shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
+}
+
+/**
+ * Returns true when `now` falls inside the user's configured quiet hours window.
+ * Supports overnight ranges (e.g. 22:00 -> 08:00) and same-day ranges (e.g. 13:00 -> 15:00).
+ */
+export function is_within_quiet_hours(
+  quiet_hours?: QuietHoursConfig | null,
+  now: Date = new Date(),
+): boolean {
+  if (!quiet_hours || quiet_hours.enabled !== true) return false;
+  const start_min = parse_hhmm_to_minutes(quiet_hours.start ?? "22:00");
+  const end_min = parse_hhmm_to_minutes(quiet_hours.end ?? "08:00");
+  if (start_min === null || end_min === null || start_min === end_min) return false;
+
+  const offset = typeof quiet_hours.timezone_offset_minutes === "number"
+    ? quiet_hours.timezone_offset_minutes
+    : 330; // Default IST (+05:30)
+  const current_min = get_local_minutes_of_day(now, offset);
+
+  // Overnight window (e.g. 22:00 to 08:00)
+  if (start_min > end_min) {
+    return current_min >= start_min || current_min < end_min;
+  }
+  // Same-day window (e.g. 13:00 to 15:00)
+  return current_min >= start_min && current_min < end_min;
+}
+
+/**
+ * Returns true when `now` is at or after the user's preferred morning briefing time
+ * (and outside quiet hours if quiet hours are enabled).
+ */
+export function is_briefing_time_ready(
+  quiet_hours?: QuietHoursConfig | null,
+  now: Date = new Date(),
+): boolean {
+  if (is_within_quiet_hours(quiet_hours, now)) return false;
+  const briefing_min = parse_hhmm_to_minutes(quiet_hours?.briefing_time);
+  if (briefing_min === null) return true;
+  const offset = typeof quiet_hours?.timezone_offset_minutes === "number"
+    ? quiet_hours.timezone_offset_minutes
+    : 330;
+  return get_local_minutes_of_day(now, offset) >= briefing_min;
+}
 
 export interface UsageSnapshot {
   is_trial_expired: boolean;

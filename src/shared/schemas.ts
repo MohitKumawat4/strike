@@ -83,6 +83,7 @@ export const company_settings_schema = z.object({
   terms_url: z.string().trim().min(1).max(200),
   maintenance_mode: z.boolean(),
   maintenance_message: z.string().trim().max(260).nullable().optional(),
+  admin_2fa_enabled: z.boolean().optional().default(false),
 });
 
 /** Privacy-safe visitor tracking payload. */
