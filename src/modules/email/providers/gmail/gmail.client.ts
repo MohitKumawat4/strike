@@ -2,7 +2,7 @@ import { isGmailNotFound } from "./gmail.errors";
 import { google } from "googleapis";
 import { getServerEnv } from "@/config/server-env";
 import { decryptToken } from "@/common/crypto/encryption";
-import { GMAIL_READONLY_SCOPE, GMAIL_MODIFY_SCOPE } from "./gmail.constants";
+import { GMAIL_READONLY_SCOPE } from "./gmail.constants";
 
 /**
  * Creates a configured Google OAuth2 client.
@@ -19,7 +19,7 @@ export function getGoogleOAuthClient() {
 
 /**
  * Generates the Google OAuth authorization URL requesting offline access
- * and read/modify Gmail scopes.
+ * and strictly least-privilege read-only Gmail scope (matching Google Auth Platform Data Access).
  * Uses prompt="consent select_account" to ensure multi-account switching works cleanly.
  */
 export function getGoogleAuthUrl(state: string): string {
@@ -30,7 +30,6 @@ export function getGoogleAuthUrl(state: string): string {
     prompt: "consent select_account",
     scope: [
       GMAIL_READONLY_SCOPE,
-      GMAIL_MODIFY_SCOPE,
       "https://www.googleapis.com/auth/userinfo.email",
       "https://www.googleapis.com/auth/userinfo.profile",
       "openid",

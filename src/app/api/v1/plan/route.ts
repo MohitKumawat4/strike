@@ -44,7 +44,7 @@ export async function GET(request: Request) {
         emails_remaining: emailsRemaining,
         usage_percent: usagePercent,
         is_limit_reached: emailsRemaining <= 0,
-        max_mailboxes: trialPlan?.max_mailboxes ?? 3,
+        max_mailboxes: trialPlan?.max_mailboxes ?? 5,
       },
       // Legacy usage shape kept for any mobile/shared clients without exposing internal ledger
       usage,

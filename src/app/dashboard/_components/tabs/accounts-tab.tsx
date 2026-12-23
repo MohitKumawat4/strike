@@ -41,7 +41,7 @@ const STATUS_META: Record<string, { icon: typeof CheckCircle2; label: string; to
 export function AccountsTab({
   accounts,
   messages,
-  maxMailboxes = 3,
+  maxMailboxes = 5,
   onConnectGmail,
 }: AccountsTabProps) {
   const router = useRouter();

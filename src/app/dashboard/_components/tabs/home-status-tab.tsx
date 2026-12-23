@@ -366,7 +366,7 @@ export function HomeStatusTab({
           <div style={{ fontSize: "1.5rem", fontWeight: 750, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
             {accounts.length}{" "}
             <span style={{ fontSize: "0.9rem", fontWeight: 500, color: "var(--muted)" }}>
-              / {plan?.max_mailboxes ?? 3}
+              / {plan?.max_mailboxes ?? 5}
             </span>
           </div>
           <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>

@@ -125,8 +125,8 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [x] **HOST-1** Pushed all 10 V2 Config env vars (`BEDROCK_API_KEY`, `BEDROCK_GATEWAY_URL`, `BEDROCK_MODEL`, `SMTP_*`, `ADMIN_2FA_SECRET`, `NEXT_PUBLIC_SENTRY_DSN`) to Vercel project `mohitkumawatwork-9373/strike` (`production`, `preview`, `development`) *(add `SENTRY_AUTH_TOKEN` later for source map uploads)*
 - [x] **HOST-2** Configure `strike.mohitkumawat.in` DNS CNAME + preserve `jewellery`, `www`, `@`, `santrams`, and Hostinger email records, and switch `mohitkumawat.in` nameservers cleanly to Hostinger
 - [x] **HOST-3** Verify HTTPS/SSL certificate is active on `https://strike.mohitkumawat.in` (`HTTP/2 200`, `/api/health` healthy)
-- [ ] **HOST-4** Update **Supabase → Auth → URL Configuration** (`Site URL` & `Redirect URLs`) to `https://strike.mohitkumawat.in/**`
-- [ ] **HOST-5** Update `GOOGLE_OAUTH_REDIRECT_URI` to `https://strike.mohitkumawat.in/api/auth/google/callback`
+- [x] **HOST-4** Updated **Supabase → Auth → URL Configuration** (`Site URL` & `Redirect URLs`) to `https://strike.mohitkumawat.in/**`
+- [x] **HOST-5** Updated `GOOGLE_OAUTH_REDIRECT_URI` to `https://strike.mohitkumawat.in/api/auth/google/callback` on Vercel (`production`, `preview`; `development` kept on `localhost:3000`)
 
 #### 4. Google Cloud Console OAuth Verification (Remove Red "Unverified App" Warning)
 - [x] **GGL-1** Publish Privacy Policy with mandatory *Google API Services User Data Policy (Limited Use)* disclosure (`src/app/privacy/page.tsx`)
@@ -135,13 +135,14 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [x] **GGL-4** Switch OAuth Consent Screen Publishing Status from **Testing → In Production** (Branding verified & published)
 - [ ] **GGL-5** Record 2-minute YouTube demo video showing OAuth consent screen, `gmail.readonly` scope, and live Strike summaries
 - [ ] **GGL-6** Submit Google Restricted Scope Verification & complete **CASA Tier 2 Security Assessment**
-- [ ] **GGL-7** Point **Google Cloud Pub/Sub push subscription** to `https://<subdomain>.mohitkumawat.in/api/webhooks/google-pubsub` and set `GOOGLE_PUBSUB_AUDIENCE` + `GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL`
+- [x] **GGL-7** Pointed **Google Cloud Pub/Sub push subscription** (`strike-gmail-push-sub-v2`) to `https://strike.mohitkumawat.in/api/webhooks/google-pubsub` with OIDC auth (`strike-pubsub-push@gen-lang-client-0981703718.iam.gserviceaccount.com`) and pushed `GOOGLE_PUBSUB_AUDIENCE` + `GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL` to Vercel
 
 #### 5. Meta WhatsApp Business API Production Readiness
-- [ ] **WA-1** Switch Meta App from **Development → Live** mode so any user phone number can receive alerts
-- [ ] **WA-2** Replace temporary token with a **Permanent System User Access Token** (`WHATSAPP_ACCESS_TOKEN`) in Meta Business Manager
-- [ ] **WA-3** Confirm Meta Business Verification & active payment method for India utility/service alerts (`₹0.136/msg`)
-- [ ] **WA-4** Confirm `URGENT_EMAIL_ALERT` and `GREETINGS_24H_WINDOW` templates are **Approved** and webhook points to live production URL
+- [x] **WA-1** Published Meta App (`4497776820436137`) to **Live** mode with Privacy Policy & Terms URLs on `strike.mohitkumawat.in`
+- [x] **WA-2** Verified `WHATSAPP_ACCESS_TOKEN` is already a valid **Permanent System User Token** (`type: SYSTEM_USER`, `expires_at: NEVER`) with full WhatsApp scopes
+- [ ] **WA-3** Submit Meta Business Verification (`business_verification_status: pending_submission`) & confirm active payment method when scaling past 250 conversations/day *(phone `+91 86192 96276` is `CONNECTED`, `GREEN` quality, `account_review_status: APPROVED`)*
+- [x] **WA-4** Verified all 3 templates (`strike_urgent_alert_v1` UTILITY, `strike_welcome_onboarding_v1`, `strike_daily_greetings_v1`) are **APPROVED** (`en_US`) and live webhook is active
+- [ ] **WA-5** *(Pre-launch)* Create & get Meta approval for additional WhatsApp Utility templates covering different cases (e.g., Trial Limit Reached, VIP Sender Alert, Morning Briefing Digest, Reconnect Mailbox Alert) and update template CTA URLs from `strike.vercel.app` → `strike.mohitkumawat.in`
 
 ---
 
@@ -151,7 +152,7 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [x] **CODE-2** Enforce `quiet_hours` (`enabled`, `start`, `end`, `briefing_time`) via shared `src/shared/credits.ts` helpers in `outbox.ts` (loop-safe deferral) and `/api/cron/daily-briefing`
 - [x] **CODE-3** Enforce `max_mailboxes` limit server-side in `src/app/api/auth/google/route.ts` and `callback/route.ts` (allowing reconnect of existing mailboxes)
 - [x] **CODE-4** Enforce unified 150-email trial cutoff in `delivery.checkpoint.ts` (halts regular alerts cleanly once trial expires or allowance is exhausted)
-- [ ] **CODE-5** Set up 1–2 minute worker scheduling via **Google Cloud Scheduler** (or Vercel Pro cron) calling `/api/cron/worker` with `CRON_SECRET`
+- [ ] **CODE-5** *(Pre-distribution check)* Set up free 2–5 min worker ping on **cron-job.org** (no card needed) → `POST https://strike.mohitkumawat.in/api/cron/worker` with `Authorization: Bearer <CRON_SECRET>` (for Quiet Hours flush & retries; real-time emails already work via Pub/Sub `after()`)
 - [x] **CODE-6** Enforce `company_settings.maintenance_mode` on client dashboard (`dashboard-view.tsx`) and `/api/v1/emails` while keeping `/admin` accessible
 - [x] **CODE-7** Surface real aggregated **Mini App `"Notify Me"` vote counts** inside the Admin Console (`overview/route.ts` + Overview tab)
 - [x] **CODE-8** Verified `/api/v1/visitors/track` fires cleanly via `TopNoticeStrip` on `/`, `/pricing`, and `/dashboard` with matching `visitor_track_schema`

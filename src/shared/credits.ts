@@ -15,7 +15,7 @@ export const DEFAULT_FREE_TRIAL_CONFIG = {
   ai_credit_limit: 150,
   whatsapp_alert_limit: 100,
   daily_ai_cap: 35,
-  max_mailboxes: 3,
+  max_mailboxes: 5,
 } as const;
 
 export interface QuietHoursConfig {
