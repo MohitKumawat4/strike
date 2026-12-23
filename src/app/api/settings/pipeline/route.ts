@@ -69,3 +69,8 @@ export async function PUT(request: Request) {
   return NextResponse.json({ pipeline: getPipelineControls(preferences) });
 }
 
+// Support both PUT and PATCH so Web dashboard switches and future mobile clients work seamlessly
+export async function PATCH(request: Request) {
+  return PUT(request);
+}
+

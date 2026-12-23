@@ -1046,17 +1046,19 @@ export function DashboardShell({
                 width: 7,
                 height: 7,
                 borderRadius: "50%",
-                background:
-                  currentUserSettings?.whatsapp_destination && currentUserSettings?.window_status === "OPEN"
+                // Green whenever WhatsApp number is linked and alerts are ON; muted grey only if paused or unconfigured
+                background: currentUserSettings?.whatsapp_destination
+                  ? currentUserSettings?.pipeline?.send_whatsapp !== false
                     ? "#547e40"
-                    : "#c99244",
+                    : "#8d9986"
+                  : "#94a38f",
               }}
             />
             <span>
               {currentUserSettings?.whatsapp_destination
-                ? currentUserSettings?.window_status === "OPEN"
-                  ? "WhatsApp Live"
-                  : "WhatsApp Standby"
+                ? currentUserSettings?.pipeline?.send_whatsapp !== false
+                  ? "WhatsApp Active"
+                  : "WhatsApp Paused"
                 : "Add WhatsApp"}
             </span>
           </button>

@@ -72,9 +72,13 @@ function database(prefs = {}, message = {}) {
  const ready=database({pipeline:{...controls.DEFAULT_PIPELINE,use_ai:false}});
  const delivery=await runPipeline(ready,ready.rows.email_messages[0],ready.rows.user_settings[0]);
  assert.equal(delivery.messageStatus,'DELIVERY_PENDING');assert.ok(delivery.delivery.payload.rawPreviewText);assert.equal(sends.length,0,'Delivery stage only prepares outbox');
- const prefs=database({pipeline:{...controls.DEFAULT_PIPELINE,send_whatsapp:false},window_status:'OPEN'});
+ const prefs=database({pipeline:{...controls.DEFAULT_PIPELINE,send_whatsapp:false,use_ai:false},window_status:'OPEN'});
  assert.equal((await saveUserSettings(prefs,{user_id:'user-1',notification_preferences:{pipeline:controls.DEFAULT_PIPELINE}})).error,null);
- assert.ok(prefs.rows.user_settings[0].notification_preferences.deliver_after);assert.equal(prefs.rows.user_settings[0].notification_preferences.window_status,'OPEN');
+ assert.ok(prefs.rows.user_settings[0].notification_preferences.deliver_after);assert.ok(prefs.rows.user_settings[0].notification_preferences.ai_after,'Enabling use_ai must stamp ai_after cutoff');assert.equal(prefs.rows.user_settings[0].notification_preferences.window_status,'OPEN');
+ const aiCallsBeforeBacklog=aiCalls;
+ const backlogBeforeEnable=database({pipeline:controls.DEFAULT_PIPELINE,ai_after:new Date().toISOString()},{received_at:new Date(Date.now()-60000).toISOString()});
+ await runPipeline(backlogBeforeEnable,backlogBeforeEnable.rows.email_messages[0],backlogBeforeEnable.rows.user_settings[0]);
+ assert.equal(aiCalls,aiCallsBeforeBacklog,'Emails received before enabling AI summarization must bypass AI');
  const {createClient}=require('@supabase/supabase-js');let updateUrl;
  const httpDb=createClient('https://example.supabase.co','test-key',{global:{fetch:async(url,init)=>{
   if(init.method==='PATCH'){updateUrl=new URL(url);return new Response(JSON.stringify([{user_id:'user-1'}]),{headers:{'Content-Type':'application/json'}});}

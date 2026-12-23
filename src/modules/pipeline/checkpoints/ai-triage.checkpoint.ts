@@ -15,6 +15,7 @@ import type {
   CheckpointExecutionResult,
 } from "../pipeline.types";
 import type { ExecutionLayer } from "@/common/logging/layer-logger.types";
+import { afterResume } from "@/common/pipeline-controls";
 
 export class AiTriageCheckpoint implements IPipelineCheckpoint {
   readonly id = "triage" as const;
@@ -25,6 +26,7 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
    * Bypassed when:
    * - AI is disabled in pipeline controls (use_ai = false)
    * - The email is older than 24 hours (historical emails skip AI)
+   * - The email arrived before Smart Summaries was turned on (`ai_after` cutoff)
    */
   canExecute(context: PipelineContext): boolean {
     if (!context.controls.use_ai) return false;
@@ -32,6 +34,10 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
     // Skip AI triage for historical emails older than 24 hours
     const emailAge = Date.now() - Date.parse(context.message.received_at);
     if (emailAge > 86_400_000) return false;
+
+    // Never retroactively summarize backlog emails received before Smart Summaries was enabled
+    const prefs = (context.settings?.notification_preferences || {}) as Record<string, unknown>;
+    if (!afterResume(context.message.received_at, prefs.ai_after)) return false;
 
     return true;
   }

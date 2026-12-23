@@ -39,6 +39,10 @@ export function updatedPipelinePreferences(
     ...(!previous.receive_emails && controls.receive_emails
       ? { receive_after: now }
       : {}),
+    // Record cutoff when Smart Summaries is enabled so backlog emails are never summarized retroactively
+    ...(!previous.use_ai && controls.use_ai
+      ? { ai_after: now }
+      : {}),
     ...(!previous.send_whatsapp && controls.send_whatsapp
       ? { deliver_after: now }
       : {}),

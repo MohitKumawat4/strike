@@ -15,6 +15,7 @@ import type {
   CheckpointExecutionResult,
 } from "../pipeline.types";
 import type { ExecutionLayer } from "@/common/logging/layer-logger.types";
+import { afterResume } from "@/common/pipeline-controls";
 
 export class AiSummaryCheckpoint implements IPipelineCheckpoint {
   readonly id = "summarization" as const;
@@ -24,6 +25,7 @@ export class AiSummaryCheckpoint implements IPipelineCheckpoint {
   /**
    * Bypassed when:
    * - AI is disabled in pipeline controls
+   * - The email is older than 24 hours or arrived before `ai_after` cutoff
    * - The triage checkpoint already produced an inline summary (status = SUMMARY_READY)
    */
   canExecute(context: PipelineContext): boolean {
@@ -32,6 +34,10 @@ export class AiSummaryCheckpoint implements IPipelineCheckpoint {
     // Skip AI summarization for historical emails older than 24 hours (matches AiTriageCheckpoint)
     const emailAge = Date.now() - Date.parse(context.message.received_at);
     if (emailAge > 86_400_000) return false;
+
+    // Never retroactively summarize backlog emails received before Smart Summaries was enabled
+    const prefs = (context.settings?.notification_preferences || {}) as Record<string, unknown>;
+    if (!afterResume(context.message.received_at, prefs.ai_after)) return false;
 
     // If triage already produced a summary, skip the separate summarization step
     if (context.aiSummaryResult || context.status === "SUMMARY_READY") return false;
