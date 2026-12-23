@@ -18,13 +18,91 @@ export function normalizeGmailMessage(m: gmail_v1.Schema$Message) {
     const attachments = (part: gmail_v1.Schema$MessagePart): boolean => Boolean(part.filename) || Boolean(part.parts?.some(attachments));
     return { provider_message_id: m.id, thread_id: m.threadId || null, sender: { raw: decodeHtmlEntities(header("From")) }, recipients: [{ raw: header("To") }], subject: decodeHtmlEntities(header("Subject") || "(No Subject)"), snippet, body_text: body.bodyText, body_html: body.bodyHtml || null, received_at: new Date(Number(m.internalDate) || Date.parse(header("Date")) || Date.now()).toISOString(), has_attachments: m.payload ? attachments(m.payload) : false, labels: m.labelIds || [] };
 }
+const INITIAL_SYNC_MAX_MESSAGES = 20;
+const PAGE_BATCH_SIZE = 20;
+
+interface SyncJobRow {
+    account_id: string;
+    generation: number;
+    claimed_generation: number;
+    status: string;
+    mode: string;
+    page_offset: number;
+    page_token: string | null;
+    baseline: string | null;
+    start_history_id: string | null;
+    attempts: number;
+}
+
+/**
+ * Atomically claims a sync job for a specific mailbox (if accountId is provided)
+ * so one busy/backfilling mailbox can never starve another mailbox's real-time push.
+ */
+async function claim_mailbox_sync_job(
+    db: SupabaseClient,
+    owner: string,
+    userId?: string,
+    accountId?: string
+): Promise<SyncJobRow | undefined> {
+    if (!accountId) {
+        const { data: jobs, error } = await db.rpc("strike_claim_sync", { p_owner: owner, p_user: userId ?? null });
+        if (error)
+            throw error;
+        return jobs?.[0] as SyncJobRow | undefined;
+    }
+
+    const now_iso = new Date().toISOString();
+    const lease_expires_iso = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+
+    // Read current generation first so claimed_generation matches when strike_commit_sync_page evaluates idle vs pending
+    const { data: existing, error: read_error } = await db
+        .from("mailbox_sync_jobs")
+        .select("account_id, generation, status, lease_expires_at, next_retry_at")
+        .eq("account_id", accountId)
+        .maybeSingle();
+    if (read_error)
+        throw read_error;
+    if (!existing)
+        return undefined;
+
+    const is_pending_ready =
+        existing.status === "pending" &&
+        (!existing.next_retry_at || Date.parse(existing.next_retry_at) <= Date.now());
+    const is_expired_running =
+        existing.status === "running" &&
+        Boolean(existing.lease_expires_at) &&
+        Date.parse(existing.lease_expires_at) < Date.now();
+
+    if (!is_pending_ready && !is_expired_running)
+        return undefined;
+
+    // Guard against concurrent lease races by matching the exact observed status
+    let claim_query = db
+        .from("mailbox_sync_jobs")
+        .update({
+            status: "running",
+            lease_owner: owner,
+            lease_expires_at: lease_expires_iso,
+            claimed_generation: existing.generation,
+            updated_at: now_iso,
+        })
+        .eq("account_id", accountId)
+        .eq("status", existing.status);
+
+    if (is_expired_running) {
+        claim_query = claim_query.lt("lease_expires_at", now_iso);
+    }
+
+    const { data: claimed, error: claim_error } = await claim_query.select("*").maybeSingle();
+    if (claim_error)
+        throw claim_error;
+    return (claimed as SyncJobRow | null) ?? undefined;
+}
+
 /** One durable page per claim; every trigger uses this coordinator. */
-export async function runMailboxSyncPage(db: SupabaseClient, userId?: string) {
+export async function runMailboxSyncPage(db: SupabaseClient, userId?: string, accountId?: string) {
     const owner = randomUUID();
-    const { data: jobs, error } = await db.rpc("strike_claim_sync", { p_owner: owner, p_user: userId ?? null });
-    if (error)
-        throw error;
-    const job = jobs?.[0];
+    const job = await claim_mailbox_sync_job(db, owner, userId, accountId);
     if (!job)
         return { processed: 0 };
     let account: {
@@ -60,37 +138,49 @@ export async function runMailboxSyncPage(db: SupabaseClient, userId?: string) {
         if (mode === "initial") {
             mode = account.history_id ? "history" : "full";
             start = account.history_id;
-            baseline = profile.historyId;
+            baseline = profile.historyId || null;
             page = null;
         }
         let ids: string[] = [];
         let next: string | null = null;
         let checkpoint: string | null = null;
         if (mode === "history") {
-            try {
-                const response = await gmail.listHistory(start, page || undefined);
-                ids = [...new Set((response.data.history || []).flatMap(h => (h.messagesAdded || []).flatMap(a => a.message?.id ? [a.message.id] : [])))];
-                next = response.data.nextPageToken || null;
-                checkpoint = response.data.historyId || start;
-            }
-            catch (error) {
-                if (!isGmailNotFound(error))
-                    throw error;
+            if (!start) {
                 mode = "full";
-                baseline = profile.historyId;
+                baseline = profile.historyId || null;
                 page = null;
+            }
+            else {
+                try {
+                    const response = await gmail.listHistory(start, page || undefined);
+                    ids = [...new Set((response.data.history || []).flatMap(h => (h.messagesAdded || []).flatMap(a => a.message?.id ? [a.message.id] : [])))];
+                    next = response.data.nextPageToken || null;
+                    checkpoint = response.data.historyId || start;
+                }
+                catch (error) {
+                    if (!isGmailNotFound(error))
+                        throw error;
+                    // History cursor expired (404): re-seed latest messages and establish a fresh baseline
+                    mode = "full";
+                    baseline = profile.historyId || null;
+                    page = null;
+                }
             }
         }
         if (mode === "full") {
+            // Always anchor to the live profile.historyId so we immediately track incoming emails after this page
+            baseline = profile.historyId || baseline;
             if (!baseline)
                 throw new Error("MISSING_HISTORY_BASELINE");
-            const response = await gmail.listMessages(10, page || undefined);
+            // Bound initial sync to the latest 20 messages instead of crawling years of Gmail archive
+            const response = await gmail.listMessages(INITIAL_SYNC_MAX_MESSAGES);
             ids = (response.data.messages || []).flatMap(m => m.id ? [m.id] : []);
-            next = response.data.nextPageToken || null;
+            next = null;
+            checkpoint = baseline;
         }
         const offset = mode === job.mode ? job.page_offset || 0 : 0;
-        const moreInPage = ids.length > offset + 10;
-        ids = ids.slice(offset, offset + 10);
+        const moreInPage = mode !== "full" && ids.length > offset + PAGE_BATCH_SIZE;
+        ids = mode === "full" ? ids.slice(0, INITIAL_SYNC_MAX_MESSAGES) : ids.slice(offset, offset + PAGE_BATCH_SIZE);
         const messages = [];
         let missing = 0;
         // Small pages bound request runtime. A failed page is replayed without changing its cursor.
@@ -113,10 +203,12 @@ export async function runMailboxSyncPage(db: SupabaseClient, userId?: string) {
         let progress: Record<string, unknown> = { mode, page_token: next, baseline, start_history_id: start, done: false };
         if (moreInPage) {
             progress.page_token = page;
-            progress.page_offset = offset + 10;
+            progress.page_offset = offset + PAGE_BATCH_SIZE;
         }
         else if (!next) {
-            progress = mode === "full" ? { mode: "history", page_token: null, baseline: null, start_history_id: baseline, done: false } : { mode: "initial", page_token: null, baseline: null, start_history_id: null, checkpoint, done: true };
+            // Both bounded initial sync ("full") and completed incremental sync ("history")
+            // immediately commit checkpoint + last_successful_sync_at and return to "initial" idle state
+            progress = { mode: "initial", page_token: null, baseline: null, start_history_id: null, checkpoint, done: true };
         }
         const { error: commitError } = await db.rpc("strike_commit_sync_page", { p_account: account.id, p_owner: owner, p_messages: messages, p_progress: progress });
         if (commitError)

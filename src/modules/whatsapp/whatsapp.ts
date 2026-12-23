@@ -260,11 +260,15 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
     const { formatTemplateComponents, WHATSAPP_TEMPLATES } = await import('./templates');
     const template = WHATSAPP_TEMPLATES.URGENT_EMAIL_ALERT;
     
-    // URGENT_EMAIL_ALERT requires exactly 3 variables: sender, subject, summary
+    // URGENT_EMAIL_ALERT requires exactly 3 single-line variables: sender, subject, summary
+    const singleLineSummary = cleanSummary
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim() || 'Important email received — open Strike to view details.';
     const components = formatTemplateComponents(template, [
       (cleanSender || 'Unknown').substring(0, 50),
       cleanSubject.substring(0, 50),
-      cleanSummary.substring(0, 150) // Truncate to avoid template character limits
+      singleLineSummary.substring(0, 150), // Keep concise & single-line for Meta template limits
     ]);
     
     return sendWhatsAppTemplate(

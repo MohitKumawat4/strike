@@ -33,8 +33,10 @@ export async function POST(request: Request) {
         if (accounts && accounts.length > 0) {
             after(async () => {
                 try {
-                    // Drain the queued sync page to fetch newest Gmail messages into database
-                    await runMailboxSyncPage(db);
+                    // Drain the exact mailbox(es) that received this Gmail push so no mailbox starves another
+                    for (const account of accounts) {
+                        await runMailboxSyncPage(db, account.user_id, account.id);
+                    }
                     // Run AI triage and summarization batch for pending messages
                     await runProcessingBatch(db, 15, 2);
                     // Deliver any pending important alerts to WhatsApp outbox

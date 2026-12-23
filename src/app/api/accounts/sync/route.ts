@@ -23,21 +23,32 @@ export async function POST(request: Request) {
         for (const account of accounts)
             await requestMailboxSync(admin, account.id);
 
-        // Run immediate background sync, processing, and delivery without delaying the UI response
+        // Await the Gmail sync page directly so last_successful_sync_at and newly imported emails
+        // are already persisted before the UI refreshes; keep AI processing + WhatsApp delivery in after()
+        let imported_count = 0;
+        for (const account of accounts) {
+            const sync_result = await runMailboxSyncPage(admin, user.id, account.id);
+            imported_count += sync_result.processed || 0;
+        }
+
         after(async () => {
             try {
-                // Ingest latest messages from Gmail
-                await runMailboxSyncPage(admin, user.id);
                 // Run AI classification/triage batch
-                await runProcessingBatch(admin, 10, 3, user.id);
+                await runProcessingBatch(admin, 15, 3, user.id);
                 // Send any pending WhatsApp messages
                 await runDeliveryOutbox(admin, user.id);
             } catch (err) {
-                console.error("Manual sync background execution error:", err);
+                console.error("Manual sync background processing error:", err);
             }
         });
 
-        return NextResponse.json({ success: true, message: `Sync queued for ${accounts.length} mailbox(es). Progress will appear as messages are imported.` }, { status: 202 });
+        return NextResponse.json({
+            success: true,
+            imported: imported_count,
+            message: imported_count > 0
+                ? `Synced ${imported_count} new email${imported_count === 1 ? "" : "s"} across ${accounts.length} mailbox${accounts.length === 1 ? "" : "es"}.`
+                : `Checked ${accounts.length} mailbox${accounts.length === 1 ? "" : "es"} — you are up to date.`,
+        }, { status: 200 });
     }
     catch {
         return NextResponse.json({ error: "Could not queue mailbox sync." }, { status: 503 });

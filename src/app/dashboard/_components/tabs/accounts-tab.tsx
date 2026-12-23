@@ -67,9 +67,9 @@ export function AccountsTab({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId }),
       });
-      const data = (await res.json()) as { success?: boolean; error?: string };
+      const data = (await res.json()) as { success?: boolean; message?: string; error?: string };
       if (data.success) {
-        setStatusMessage("Inbox synced successfully.");
+        setStatusMessage(data.message || "Inbox synced successfully.");
         router.refresh();
       } else {
         setStatusMessage(data.error || "Could not sync mailbox right now.");

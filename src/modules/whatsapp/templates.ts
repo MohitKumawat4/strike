@@ -56,7 +56,7 @@ export const WHATSAPP_TEMPLATES = {
       {
         type: 'URL',
         text: 'Open Dashboard',
-        url: 'https://strike.vercel.app/dashboard',
+        url: 'https://strike.mohitkumawat.in/dashboard',
       },
     ],
     sampleVariables: ['Mohit'],
@@ -127,6 +127,18 @@ export function getTemplateDefinition(templateKeyOrName: string): WhatsAppTempla
 }
 
 /**
+ * Meta WhatsApp Cloud API (error 132018) rejects template text parameters containing
+ * newlines, tabs, more than 4 consecutive spaces, or empty strings.
+ */
+export function sanitize_template_param(val: string, fallback = 'N/A'): string {
+  const cleaned = String(val ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
+
+/**
  * Formats template parameters into the Meta Graph API component structure.
  */
 export function formatTemplateComponents(
@@ -142,7 +154,7 @@ export function formatTemplateComponents(
       type: 'header',
       parameters: headerVariables.map((val) => ({
         type: 'text',
-        text: val,
+        text: sanitize_template_param(val),
       })),
     });
   }
@@ -153,7 +165,7 @@ export function formatTemplateComponents(
       type: 'body',
       parameters: bodyVariables.map((val) => ({
         type: 'text',
-        text: val,
+        text: sanitize_template_param(val),
       })),
     });
   }

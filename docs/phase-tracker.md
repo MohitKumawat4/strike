@@ -133,8 +133,8 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [x] **GGL-2** Verify domain ownership of `mohitkumawat.in` in **Google Search Console** (`sc-domain:mohitkumawat.in` verified via Hostinger TXT record)
 - [x] **GGL-3** Add live subdomain redirect URI & `mohitkumawat.in` authorized domain in **Google Cloud Console → OAuth Consent Screen & Credentials**
 - [x] **GGL-4** Switch OAuth Consent Screen Publishing Status from **Testing → In Production** (Branding verified & published)
-- [ ] **GGL-5** Record 2-minute YouTube demo video showing OAuth consent screen, `gmail.readonly` scope, and live Strike summaries
-- [ ] **GGL-6** Submit Google Restricted Scope Verification & complete **CASA Tier 2 Security Assessment**
+- [x] **GGL-5** Recorded 2m 27s Unlisted YouTube demo video (`https://youtu.be/YaRHtBtqmSw`) showing OAuth consent screen, `gmail.readonly` scope, live sync, and live Strike summaries — submitted in Google Auth Platform Verification Centre
+- [ ] **GGL-6** *(Submitted — In Review)* Awaiting Google Trust & Safety response on `mohitkumawatwork@gmail.com` & complete **CASA Tier 2 Security Assessment** when prompted
 - [x] **GGL-7** Pointed **Google Cloud Pub/Sub push subscription** (`strike-gmail-push-sub-v2`) to `https://strike.mohitkumawat.in/api/webhooks/google-pubsub` with OIDC auth (`strike-pubsub-push@gen-lang-client-0981703718.iam.gserviceaccount.com`) and pushed `GOOGLE_PUBSUB_AUDIENCE` + `GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL` to Vercel
 
 #### 5. Meta WhatsApp Business API Production Readiness
@@ -169,4 +169,4 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [ ] **GROW-5** Start **React Native (Google Play Store)** app reusing `src/shared/`
 - [ ] **GROW-6** Final E2E QA on `feat/v2-admin-pricing` and merge into `main`
 
-*Last Updated: 2026-12-22 | Branch: `feat/v2-admin-pricing` — Production Launch Checklist Active*
+*Last Updated: 2026-12-23 | Branch: `main` — Production Launch Checklist Active*

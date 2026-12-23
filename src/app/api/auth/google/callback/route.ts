@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { createSupabaseServerClient, createSupabaseAdminClient } from "@/database/supabase/server";
 import { exchangeCodeAndFetchProfile } from "@/modules/email/providers/gmail/gmail.client";
@@ -110,8 +110,18 @@ export async function GET(request: NextRequest) {
     }
 
     // Reconnection preserves the last committed cursor. Ingestion owns advancement.
-    const { requestMailboxSync } = await import("@/modules/email/ingestion/coordinator");
-    await requestMailboxSync(createSupabaseAdminClient(), savedAccount.id);
+    const { requestMailboxSync, runMailboxSyncPage } = await import("@/modules/email/ingestion/coordinator");
+    await requestMailboxSync(admin_db, savedAccount.id);
+
+    // Kick off the bounded initial sync (latest 20 emails + history_id checkpoint) immediately in background
+    // so new mailboxes show a real Last Synced timestamp and receive real-time push emails right away.
+    after(async () => {
+      try {
+        await runMailboxSyncPage(admin_db, user.id, savedAccount.id);
+      } catch (syncErr) {
+        console.error("Initial post-OAuth mailbox sync error:", syncErr);
+      }
+    });
 
     // Automatically set up Gmail Push Watch if Google Pub/Sub topic is configured
     const pubsubTopic = process.env.GOOGLE_PUBSUB_TOPIC;
