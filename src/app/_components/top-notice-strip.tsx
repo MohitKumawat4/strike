@@ -27,28 +27,7 @@ export function TopNoticeStrip() {
       })
       .catch(() => {});
 
-    // Record real privacy-safe visitor telemetry once per page path per session
-    try {
-      const path = window.location.pathname || "/";
-      const key = `strike_visit_${path}`;
-      if (!sessionStorage.getItem(key)) {
-        sessionStorage.setItem(key, "1");
-        const w = window.innerWidth;
-        const device_type = w < 768 ? "mobile" : w < 1200 ? "tablet" : "desktop";
-        void fetch("/api/v1/visitors/track", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            path,
-            referrer: document.referrer || null,
-            device_type,
-          }),
-        }).catch(() => {});
-      }
-    } catch {
-      // Non-fatal in private browsing modes
-    }
-
+    // Visitor telemetry is now handled globally across all public routes by VisitorTracker in RootLayout.
     return () => {
       active = false;
     };

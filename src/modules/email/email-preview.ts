@@ -8,6 +8,7 @@
 
 import {
   extract_readable_email_body,
+  format_email_timestamp,
   sanitize_plain_text,
   shorten_clean_text,
 } from "@/shared/email-sanitizer";
@@ -20,6 +21,9 @@ export function formatEmailPreview(message: {
   snippet?: string;
   has_attachments?: boolean;
   provider_message_id: string;
+  mailbox_email?: string;
+  received_at?: string;
+  timezone?: string;
 }): string {
   const cleanBody = extract_readable_email_body({
     body_text: message.body_text,
@@ -36,26 +40,33 @@ export function formatEmailPreview(message: {
 
   const senderLine = oneLine(message.sender?.raw || "Unknown sender", 120);
   const subjectLine = oneLine(message.subject || "(No subject)", 180);
+  const receivedLabel = format_email_timestamp(message.received_at, message.timezone || "Asia/Kolkata");
   const bodyBlock =
     shorten_clean_text(cleanBody, 2400) || "No readable text. Open the email in Gmail.";
 
   const sections: string[] = [
-    "*New email*",
-    `From: ${senderLine}`,
-    `Subject: ${subjectLine}`,
+    "📩 *New Email*",
+    `👤 *From:* ${senderLine}`,
+    ...(message.mailbox_email ? [`📬 *Inbox:* ${oneLine(message.mailbox_email, 120)}`] : []),
+    ...(receivedLabel ? [`🕒 *Received:* ${receivedLabel}`] : []),
+    `📌 *Subject:* ${subjectLine}`,
     "",
     bodyBlock,
   ];
 
   if (message.has_attachments) {
-    sections.push("", "Attachments are available in Gmail.");
+    sections.push("", "📎 Attachments are available in Gmail.");
   }
 
   sections.push(
     "",
-    `Open in Gmail: https://mail.google.com/mail/u/0/#all/${encodeURIComponent(message.provider_message_id)}`,
+    `🔗 Open in Gmail: https://mail.google.com/mail/u/0/#all/${encodeURIComponent(message.provider_message_id)}`,
   );
 
   // Guarantee at most one consecutive blank line across the entire WhatsApp message
-  return sections.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return sections
+    .join("\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }

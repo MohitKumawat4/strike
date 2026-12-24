@@ -67,20 +67,77 @@ export function html_to_clean_text(html?: string | null): string {
 
   // Convert structural breaks to newlines
   text = text.replace(/<\/(p|div|tr|h[1-6]|table|section|header|footer|article)>/gi, "\n");
-  text = text.replace(/<(br|hr)\s*\/?>/gi, "\n");
+  text = text.replace(/<(?:br|hr)\b[^>]*\/?>/gi, "\n");
   text = text.replace(/<li\b[^>]*>/gi, "\n• ");
   text = text.replace(/<\/li>/gi, "");
 
-  // Strip all remaining HTML tags
-  text = text.replace(/<[^>]+>/g, " ");
+  // Strip all remaining HTML tags including empty fragment tags (<>, </>)
+  text = text.replace(/<\/?[^>]*>/g, " ");
 
   return sanitize_plain_text(decode_html_entities(text));
 }
 
 /**
- * Cleans plain email text by removing invisible spacers, image artifacts,
- * long tracking links, divider spam, duplicate consecutive lines, and
- * collapsing any multi-line gap strictly to at most one blank line (\n\n).
+ * Formats an ISO email arrival timestamp into a crisp human-readable string
+ * (e.g. "24 Dec 2026, 1:18 pm IST") in the user's preferred timezone.
+ * Pure JS/Intl — safe for Web, Server, and React Native.
+ */
+export function format_email_timestamp(iso?: string | null, time_zone = "Asia/Kolkata"): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: time_zone,
+      timeZoneName: "short",
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: "UTC",
+      timeZoneName: "short",
+    }).format(date);
+  }
+}
+
+/**
+ * Strips stray HTML tags (<br>, <hr>, <>, </>, <div>, <span>, etc.) that appear
+ * inside plain-text email bodies or after entity decoding, while preserving
+ * email addresses inside angle brackets like <name@example.com>.
+ */
+function strip_stray_html_tags(input: string): string {
+  let out = input;
+  // Remove hidden blocks and HTML comments if present
+  out = out.replace(/<(style|script|head|svg|noscript|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  out = out.replace(/<!--[\s\S]*?-->/g, "");
+  // Convert <br>, <hr>, and closing block tags into clean newlines
+  out = out.replace(/<(?:br|hr)\b[^>]*\/?>/gi, "\n");
+  out = out.replace(/<\/(?:p|div|tr|h[1-6]|table|section|header|footer|article|li)>/gi, "\n");
+  out = out.replace(/<li\b[^>]*>/gi, "\n• ");
+  // Remove empty React/HTML fragment tags (<>, </>)
+  out = out.replace(/<\/?\s*>/g, "");
+  // Remove standard HTML open/close/self-closing tags without touching <user@domain.com>
+  out = out.replace(/<\/?[a-z][a-z0-9]*(?:\s+[^<>]*)?\/?>/gi, (match) =>
+    match.includes("@") ? match : " ",
+  );
+  return out;
+}
+
+/**
+ * Cleans plain email text by removing invisible spacers, stray HTML tags,
+ * image artifacts, long tracking links, divider spam, duplicate consecutive
+ * lines, and collapsing any multi-line gap strictly to at most one blank line (\n\n).
  */
 export function sanitize_plain_text(raw?: string | null, options?: { strip_markdown?: boolean }): string {
   if (!raw) return "";
@@ -90,8 +147,11 @@ export function sanitize_plain_text(raw?: string | null, options?: { strip_markd
   // 1. Cut off quoted email thread replies
   cleaned = cleaned.split(/\n(?:On .{1,200}wrote:|[- ]*Original Message[- ]*)/i)[0] || cleaned;
 
-  // 2. Remove invisible Unicode spacers BEFORE whitespace normalization
+  // 2. Remove invisible Unicode spacers BEFORE tag/whitespace normalization
   cleaned = cleaned.replace(INVISIBLE_UNICODE_REGEX, "");
+
+  // 2b. Strip stray HTML tags (<hr>, <br>, <>, </>, <div>, etc.) cleanly
+  cleaned = strip_stray_html_tags(cleaned);
 
   // 3. Remove markdown images, image/CID placeholders, and inline base64 data URIs
   cleaned = cleaned.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
@@ -174,13 +234,15 @@ export function extract_readable_email_body(input: {
 }): string {
   const plain = input.body_text?.trim() || "";
   if (plain.length > 0) {
-    const looksLikeHtml = /<\/?(?:html|body|div|table|p|br|style|span)\b/i.test(plain);
-    return looksLikeHtml
+    const looksLikeHtml = /<\/?(?:html|body|div|table|p|br|hr|style|span|td|tr|ul|ol|li|strong|a)\b/i.test(plain);
+    const cleaned = looksLikeHtml
       ? html_to_clean_text(plain)
       : sanitize_plain_text(plain, { strip_markdown: input.strip_markdown });
+    if (cleaned.length > 0) return cleaned;
   }
   if (input.body_html && input.body_html.trim().length > 0) {
-    return html_to_clean_text(input.body_html);
+    const cleanedHtml = html_to_clean_text(input.body_html);
+    if (cleanedHtml.length > 0) return cleanedHtml;
   }
   return sanitize_plain_text(input.snippet || "", { strip_markdown: input.strip_markdown });
 }

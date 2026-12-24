@@ -2,7 +2,7 @@ import { getPipelineControls } from "@/common/pipeline-controls";
 import { saveUserSettings } from "@/database/user-settings";
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { decodeHtmlEntities } from '@/modules/email/ingestion/email-content';
-import { sanitize_plain_text, shorten_clean_text } from '@/shared/email-sanitizer';
+import { format_email_timestamp, sanitize_plain_text, shorten_clean_text } from '@/shared/email-sanitizer';
 import { sendGreetings24hTemplate } from './templates';
 
 /**
@@ -225,6 +225,10 @@ export async function sendWhatsAppInteractiveButtons(
 export interface StrikeEmailAlertParams {
   recipientPhone: string;
   sender?: string;
+  mailboxEmail?: string;
+  receivedAt?: string;
+  timezone?: string;
+  providerMessageId?: string;
   subject: string;
   summaryText: string;
   rawPreviewText?: string;
@@ -243,10 +247,14 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
   const isUrgent = (params.importance ?? 0) >= 0.8 || params.category?.toUpperCase() === 'URGENT';
   const headerBadge = isUrgent ? '🚨 *[URGENT EMAIL]*' : '⚡ *[IMPORTANT EMAIL]*';
 
-  // Sanitize sender, subject, and summary through shared V2 sanitizer (plain typography, no junk chars)
+  // Sanitize sender, inbox, subject, and summary through shared V2 sanitizer (zero HTML tags or junk chars)
   const cleanSender = params.sender
     ? shorten_clean_text(sanitize_plain_text(params.sender, { strip_markdown: true }).replace(/\n+/g, ' '), 120)
     : undefined;
+  const cleanMailbox = params.mailboxEmail
+    ? shorten_clean_text(sanitize_plain_text(params.mailboxEmail, { strip_markdown: true }).replace(/\n+/g, ' '), 120)
+    : undefined;
+  const receivedLabel = format_email_timestamp(params.receivedAt, params.timezone || 'Asia/Kolkata');
   const cleanSubject = shorten_clean_text(
     sanitize_plain_text(params.subject || '(No Subject)', { strip_markdown: true }).replace(/\n+/g, ' '),
     180
@@ -284,35 +292,49 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
   }
 
   const show_labels = params.includeGmailLabels !== false && params.gmailLabels && params.gmailLabels.length > 0;
-  const bodyLines: string[] = [
-    `${headerBadge}`,
-    '',
+  const metaLines: string[] = [
     cleanSender ? `👤 *From:* ${cleanSender}` : '',
+    cleanMailbox ? `📬 *Inbox:* ${cleanMailbox}` : '',
+    receivedLabel ? `🕒 *Received:* ${receivedLabel}` : '',
     `📌 *Subject:* ${cleanSubject}`,
     params.category ? `🏷️ *Category:* ${params.category.toUpperCase()}` : '',
     show_labels ? `🗂️ *Labels:* ${params.gmailLabels!.join(', ')}` : '',
-    '',
-    '📝 *Summary:*',
-    cleanSummary,
   ].filter(Boolean);
 
-  if (params.includeActionItems !== false && params.actionItems && params.actionItems.length > 0) {
-    bodyLines.push('');
-    bodyLines.push('✅ *Action Items:*');
-    for (const item of params.actionItems) {
-      const cleanAction = decodeHtmlEntities(item.action);
-      const cleanDue = item.deadline && item.deadline !== 'None' ? ` _(Due: ${decodeHtmlEntities(item.deadline)})_` : '';
-      bodyLines.push(`• ${cleanAction}${cleanDue}`);
-    }
+  const sections: string[] = [
+    headerBadge,
+    metaLines.join('\n'),
+    `📝 *Summary:*\n${cleanSummary}`,
+  ];
+
+  const validActionItems = (params.actionItems || [])
+    .map((item) => {
+      const cleanAction = sanitize_plain_text(decodeHtmlEntities(item.action || ''), { strip_markdown: true }).replace(/\n+/g, ' ').trim();
+      if (!cleanAction) return '';
+      const rawDue = item.deadline ? sanitize_plain_text(decodeHtmlEntities(item.deadline), { strip_markdown: true }).replace(/\n+/g, ' ').trim() : '';
+      const cleanDue = rawDue && rawDue.toLowerCase() !== 'none' ? ` _(Due: ${rawDue})_` : '';
+      return `• ${cleanAction}${cleanDue}`;
+    })
+    .filter(Boolean);
+
+  if (params.includeActionItems !== false && validActionItems.length > 0) {
+    sections.push(`✅ *Action Items:*\n${validActionItems.join('\n')}`);
   }
 
-  bodyLines.push('');
-  bodyLines.push('🚀 _Strike Email Intelligence_');
+  if (params.providerMessageId) {
+    sections.push(`🔗 *Open in Gmail:* https://mail.google.com/mail/u/0/#all/${encodeURIComponent(params.providerMessageId)}`);
+  }
 
+  sections.push('🚀 _Strike Email Intelligence_');
+
+  // Strict final typography normalization: trim line tails and collapse any 3+ newlines to exactly one blank line (\n\n)
   const messageText = (params.rawPreviewText
     ? sanitize_plain_text(params.rawPreviewText)
-    : bodyLines.join('\n')
-  ).replace(/\n{3,}/g, '\n\n').trim();
+    : sections.join('\n\n')
+  )
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
   return sendWhatsAppMessage(
     params.recipientPhone,

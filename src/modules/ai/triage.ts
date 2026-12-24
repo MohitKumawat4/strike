@@ -72,10 +72,10 @@ export function buildTriagePrompt(input: TriageInput): { systemPrompt: string; u
   // Match user-selected summary length preference from WhatsApp & Rules settings
   const summary_length_guide =
     input.summaryStyle === "brief"
-      ? "Provide a crisp 1-sentence executive summary covering only the single most important takeaway."
+      ? "Provide a crisp 1-sentence executive summary addressed directly to the recipient in second person ('you'), covering only the single most important takeaway."
       : input.summaryStyle === "detailed"
-      ? "Provide a thorough 4-5 sentence executive summary covering full context, key dates/figures, and next steps."
-      : "Provide a crisp 2-3 sentence executive summary explaining what the email is about and what is needed.";
+      ? "Provide a thorough 4-5 sentence executive summary addressed directly to the recipient in second person ('you'), covering full context, key dates/figures, and next steps."
+      : "Provide a crisp 2-3 sentence executive summary addressed directly to the recipient in second person ('you'), explaining what the email is about and what is needed.";
 
   const systemPrompt = `You are Strike AI, an intelligent personal email briefing assistant.
 Strike's core philosophy: "Important" does NOT mean only corporate emergencies — it means anything a user should NOT miss or ignore as background noise. Only exclude spam, bulk promotions, marketing newsletters, and ignorable digests.

@@ -102,30 +102,71 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
       };
     }
 
-    // Fetch the persisted summary and AI triage from the database
-    const { data: summary, error: summaryErr } = await db
-      .from("summaries")
-      .select("summary_text,extracted_items")
-      .eq("message_id", message.id)
-      .maybeSingle();
-    if (summaryErr) throw summaryErr;
+    // Read in-memory AI triage & summary from PipelineContext FIRST (since strike_finish_job
+    // persists them AFTER runPipeline finishes!), falling back to DB only if not present in context.
+    let summaryText =
+      typeof context.aiSummaryResult?.summary_text === "string"
+        ? context.aiSummaryResult.summary_text
+        : undefined;
+    let extractedItems: unknown = context.aiSummaryResult?.extracted_items;
 
-    const { data: ai, error: aiErr } = await db
-      .from("ai_results")
-      .select("category,importance")
-      .eq("message_id", message.id)
-      .maybeSingle();
-    if (aiErr) throw aiErr;
+    if (!summaryText) {
+      const { data: dbSummary, error: summaryErr } = await db
+        .from("summaries")
+        .select("summary_text,extracted_items")
+        .eq("message_id", message.id)
+        .maybeSingle();
+      if (summaryErr) throw summaryErr;
+      summaryText = dbSummary?.summary_text || undefined;
+      if (extractedItems === undefined) extractedItems = dbSummary?.extracted_items;
+    }
 
-    // Determine whether to use AI summary text or raw email preview
-    const useRawPreview = !context.controls.use_ai || !summary?.summary_text;
-    const items = summary?.extracted_items;
+    let aiCategory =
+      typeof context.aiTriageResult?.category === "string"
+        ? context.aiTriageResult.category
+        : undefined;
+    let aiImportance =
+      typeof context.aiTriageResult?.importance === "number"
+        ? context.aiTriageResult.importance
+        : undefined;
+
+    if (aiCategory === undefined || aiImportance === undefined) {
+      const { data: dbAi, error: aiErr } = await db
+        .from("ai_results")
+        .select("category,importance")
+        .eq("message_id", message.id)
+        .maybeSingle();
+      if (aiErr) throw aiErr;
+      aiCategory = aiCategory ?? dbAi?.category ?? undefined;
+      aiImportance = aiImportance ?? (dbAi?.importance !== undefined ? Number(dbAi.importance) : undefined);
+    }
+
+    // Look up the exact connected Gmail address so multi-mailbox users always know which inbox received the email
+    const { data: accountRow } = await db
+      .from("email_accounts")
+      .select("email_address")
+      .eq("id", message.account_id)
+      .maybeSingle();
+    const mailboxEmail = accountRow?.email_address || message.recipients?.[0]?.raw || undefined;
+
+    // Determine whether to use AI summary text or raw email preview (AI summary whenever Smart Summaries is ON)
+    const useRawPreview = !context.controls.use_ai || !summaryText;
     const pref_record = prefs as Record<string, unknown>;
+    const quiet_hours = pref_record.quiet_hours as { timezone?: string } | undefined;
+    const timezone = quiet_hours?.timezone || "Asia/Kolkata";
     const include_action_items = pref_record.include_action_items !== false;
     const include_gmail_labels = pref_record.include_gmail_labels !== false;
-    const resolved_items = Array.isArray(items)
-      ? items
-      : ((items as Record<string, unknown>)?.action_items as unknown[]) || [];
+    const resolved_items = Array.isArray(extractedItems)
+      ? extractedItems
+      : ((extractedItems as Record<string, unknown> | undefined)?.action_items as unknown[]) || [];
+
+    const rawPreview = useRawPreview
+      ? formatEmailPreview({
+          ...message,
+          mailbox_email: mailboxEmail,
+          timezone,
+        })
+      : undefined;
 
     return {
       success: true,
@@ -135,15 +176,15 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
         payload: {
           recipientPhone: settings!.whatsapp_destination,
           sender: message.sender?.raw,
+          mailboxEmail,
+          receivedAt: message.received_at,
+          timezone,
+          providerMessageId: message.provider_message_id,
           subject: message.subject,
-          summaryText: useRawPreview
-            ? formatEmailPreview(message)
-            : summary.summary_text,
-          rawPreviewText: useRawPreview
-            ? formatEmailPreview(message)
-            : undefined,
-          category: ai?.category,
-          importance: ai?.importance,
+          summaryText: useRawPreview ? rawPreview! : summaryText!,
+          rawPreviewText: rawPreview,
+          category: aiCategory,
+          importance: aiImportance,
           actionItems: include_action_items ? resolved_items : [],
           emailMessageId: message.id,
           userId: message.user_id,

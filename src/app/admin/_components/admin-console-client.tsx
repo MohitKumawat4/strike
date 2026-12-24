@@ -72,6 +72,7 @@ import {
 } from "recharts";
 import { ConfirmModal } from "@/app/dashboard/_components/confirm-modal";
 import { DashboardBrand } from "@/app/dashboard/_components/dashboard-brand";
+import { TrafficAiTab } from "@/app/admin/_components/traffic-ai-tab";
 import shellStyles from "@/app/dashboard/_components/dashboard-shell.module.css";
 import type {
   AdminErrorLogItem,
@@ -89,6 +90,7 @@ import type {
 
 type AdminTab =
   | "overview"
+  | "traffic_ai"
   | "expenses"
   | "users"
   | "admins"
@@ -736,6 +738,7 @@ export function AdminConsoleClient({
       group: "COMMAND",
       items: [
         { key: "overview", label: "Overview", icon: LayoutDashboard },
+        { key: "traffic_ai", label: "Traffic & AI", icon: Globe },
         { key: "expenses", label: "Expenses & Profit", icon: IndianRupee },
         {
           key: "error_logs",
@@ -764,7 +767,7 @@ export function AdminConsoleClient({
           badge: metaTemplates.length || undefined,
         },
         { key: "plans", label: "Trial & Plans", icon: Sliders },
-        { key: "visitors_logs", label: "Visitors & Audit", icon: FileClock },
+        { key: "visitors_logs", label: "Audit & Release Logs", icon: FileClock },
       ],
     },
     {
@@ -1992,7 +1995,7 @@ export function AdminConsoleClient({
                           </h2>
                           <p className="adm-card-sub">Latest admin logins &amp; moderation events</p>
                         </div>
-                        <button type="button" className="adm-btn-secondary" onClick={() => setTab("visitors_logs")}>
+                        <button type="button" className="adm-btn-secondary" onClick={() => setTab("traffic_ai")}>
                           All Logs
                         </button>
                       </div>
@@ -3366,90 +3369,25 @@ export function AdminConsoleClient({
                 </>
               )}
 
-              {/* ══════ TAB 7: VISITORS, AUDIT LOGS & CHANGE LOGS ══════ */}
+              {/* ══════ TAB: TRAFFIC & AI ANALYTICS ══════ */}
+              {tab === "traffic_ai" && <TrafficAiTab isDark={isDark} />}
+
+              {/* ══════ TAB 7: AUDIT LOGS & RELEASE LOGS ══════ */}
               {tab === "visitors_logs" && overview && (
                 <>
                   <div className="adm-page-head">
                     <div>
-                      <h1 className="adm-page-title">Visitors, Audit &amp; Release Logs</h1>
+                      <h1 className="adm-page-title">Audit &amp; Release Logs</h1>
                       <p className="adm-page-sub">
-                        Privacy-safe visitor telemetry, immutable security audit records, and public release notes.
+                        Immutable security audit records and public release notes. Full visitor and AI crawler reports live in Traffic &amp; AI.
                       </p>
                     </div>
+                    <button type="button" className="adm-btn-secondary" onClick={() => setTab("traffic_ai")}>
+                      <Globe size={14} /> Open Traffic &amp; AI
+                    </button>
                   </div>
 
-                  {/* Row 1: Visitors Table (8 cols) + Device Breakdown Chart (4 cols) */}
-                  <section className="adm-grid-12">
-                    <div className="adm-card adm-col-8">
-                      <div className="adm-card-head">
-                        <div>
-                          <h2 className="adm-card-title">
-                            <Globe size={16} /> Recent Real Visitors ({format_number(overview.stats.total_visitors)} total ·{" "}
-                            {format_number(overview.stats.visitors_24h)} last 24h)
-                          </h2>
-                          <p className="adm-card-sub">Hashed visitor IDs with path, device type, and timestamp</p>
-                        </div>
-                      </div>
-                      {overview.recent_visitors.length === 0 ? (
-                        <p style={{ color: "var(--muted)", fontSize: 13 }}>No visitor hits recorded in `site_visitors` yet.</p>
-                      ) : (
-                        <div className="adm-table-wrap">
-                          <table className="adm-table">
-                            <thead>
-                              <tr>
-                                <th>Page Path</th>
-                                <th>Device</th>
-                                <th>Referrer</th>
-                                <th>Timestamp</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {overview.recent_visitors.slice(0, 15).map((v) => (
-                                <tr key={v.id}>
-                                  <td style={{ fontWeight: 600 }}>{v.path}</td>
-                                  <td>
-                                    <span className="adm-pill adm-pill-muted">{v.device_type}</span>
-                                  </td>
-                                  <td style={{ fontSize: 12, color: "var(--muted)", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                    {v.referrer || "Direct"}
-                                  </td>
-                                  <td style={{ fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap" }}>
-                                    {new Date(v.visited_at).toLocaleString()}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="adm-card adm-col-4">
-                      <div className="adm-card-head">
-                        <div>
-                          <h2 className="adm-card-title">Device Mix</h2>
-                          <p className="adm-card-sub">Recent visitor distribution</p>
-                        </div>
-                      </div>
-                      {(overview.analytics?.visitor_devices || []).length === 0 ? (
-                        <p style={{ color: "var(--muted)", fontSize: 13 }}>Visits will chart automatically once traffic arrives.</p>
-                      ) : (
-                        <div style={{ width: "100%", height: 210 }}>
-                          <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={overview.analytics?.visitor_devices || []} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                              <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} vertical={false} />
-                              <XAxis dataKey="device" tick={{ fill: chartAxisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
-                              <YAxis tick={{ fill: chartAxisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
-                              <Tooltip contentStyle={tooltipStyle} />
-                              <Bar dataKey="count" name="Visits" fill="#506b38" radius={[6, 6, 0, 0]} barSize={28} />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </div>
-                      )}
-                    </div>
-                  </section>
-
-                  {/* Row 2: Immutable Audit Logs (6 cols) + Change Logs Publisher (6 cols) */}
+                  {/* Immutable Audit Logs (6 cols) + Change Logs Publisher (6 cols) */}
                   <section className="adm-grid-12">
                     <div className="adm-card adm-col-6">
                       <div className="adm-card-head">

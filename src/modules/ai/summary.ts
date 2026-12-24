@@ -63,7 +63,7 @@ export async function summarizeEmailWithAi(
 
   const systemPrompt = `You are Strike's Executive Email Summarizer.
 Your goal is to extract the core essence and any actionable to-dos from this email thread.
-Write the summary in direct, natural language without prepending "Executive summary:" or "Summary:".
+Address the recipient directly in second person ("you", e.g., "Amit is checking in to remind you...") instead of third person, in plain everyday English without prepending "Executive summary:" or "Summary:".
 
 Output MUST be a valid JSON object matching this schema:
 {
