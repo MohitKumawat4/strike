@@ -93,11 +93,18 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
       outputTokens: result.outputTokens,
     };
 
-    // Determine if the email is important enough for further processing
-    const importanceThreshold = Number(settings?.importance_threshold ?? 0.7);
+    // Determine if the email warrants WhatsApp delivery:
+    // Exclude noise (spam / promotional), and deliver anything important, above threshold,
+    // OR any non-noise email that carries real extracted action items / reminders.
+    const importanceThreshold = Number(settings?.importance_threshold ?? 0.5);
+    const isNoiseCategory =
+      result.result.category === "spam" || result.result.category === "promotional";
+    const hasActionItems = Boolean(
+      result.result.extracted_items?.some((item) => item?.action && item.action.trim().length > 0),
+    );
     const isImportant =
       result.result.category === "important" ||
-      result.result.importance >= importanceThreshold;
+      (!isNoiseCategory && (result.result.importance >= importanceThreshold || hasActionItems));
 
     // Check if the triage response included an inline summary
     const hasSummary = Boolean(result.result.summary_text);

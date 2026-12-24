@@ -2,7 +2,7 @@
 import { generateStructuredAiJson } from "./ai.client";
 import { decodeHtmlEntities } from "@/modules/email/ingestion/email-content";
 
-export const TRIAGE_PROMPT_VERSION = "2026.09.single-pass";
+export const TRIAGE_PROMPT_VERSION = "2026.12.human-first";
 
 export type UserCustomPriorityRules = {
   instructions?: string;
@@ -77,26 +77,31 @@ export function buildTriagePrompt(input: TriageInput): { systemPrompt: string; u
       ? "Provide a thorough 4-5 sentence executive summary covering full context, key dates/figures, and next steps."
       : "Provide a crisp 2-3 sentence executive summary explaining what the email is about and what is needed.";
 
-  const systemPrompt = `You are Strike AI, an elite email triage & briefing assistant.
+  const systemPrompt = `You are Strike AI, an intelligent personal email briefing assistant.
+Strike's core philosophy: "Important" does NOT mean only corporate emergencies — it means anything a user should NOT miss or ignore as background noise. Only exclude spam, bulk promotions, marketing newsletters, and ignorable digests.
+
 Your task is to analyze incoming emails in a single pass to:
 1. Classify them into one of four categories:
-   - "important" — Time-sensitive requests, invoices, payments, client contracts, critical system alerts, schedule invites, or urgent communications.
-   - "normal" — General professional correspondence, personal discussions, standard non-urgent replies.
-   - "promotional" — Marketing newsletters, product discounts, coupons, company announcements, promotional digests.
-   - "spam" — Unsolicited bulk marketing, scam attempts, phishing, unwanted junk.${customInstructionsSection}
+   - "important" (score 0.65–0.98) — ALWAYS classify as "important" if ANY of these apply:
+     • Any direct email written by a real person (personal Gmail/Outlook/work address, friend, family, colleague, client, recruiter, or even a short "Hi" / casual check-in / conversation starter — if a human personally wrote to the user, they want to connect or share info and it must NOT be missed).
+     • Any email with questions expecting a reply, plans, upcoming calls/events/meetings, reminders, deadlines, or concrete to-dos/action items.
+     • Any real-life transactional or account alert: bills, invoices, payments, bank/UPI/card activity, flight/train/hotel bookings, order/delivery tracking, security alerts, OTPs, job interview/application replies, contracts, or critical service issues.
+   - "normal" (score 0.30–0.55) — Automated non-urgent FYI notifications or passive confirmations with zero human conversation and zero required action (e.g., automated "we received your submission" receipts).
+   - "promotional" (score 0.05–0.25) — Marketing campaigns, newsletters, product discounts, coupons, sales blasts, weekly digests, job-board digests, or social/forum digests (Quora, Product Hunt, Naukri promos, etc.).
+   - "spam" (score 0.00–0.15) — Unsolicited bulk junk, scam attempts, phishing, unwanted mass spam.${customInstructionsSection}
 2. ${summary_length_guide}
-3. Extract any specific actionable tasks or to-dos with deadlines.
+3. Extract any specific actionable tasks, reminders, calls, or to-dos with deadlines.
 
 Output valid JSON matching this schema:
 {
   "category": "important" | "normal" | "promotional" | "spam",
-  "importance": number, // 0.00 to 1.00 (e.g. 0.95 for urgent/time-critical/VIP, 0.10 for spam/promo)
+  "importance": number, // 0.00 to 1.00 (0.75-0.95 for direct human emails, action items, urgent alerts; 0.65-0.85 for real transactional/daily-life alerts; 0.05-0.25 for promo/newsletters/spam)
   "confidence": number, // 0.00 to 1.00
   "reason": string, // 1-2 sentence justification for the classification
-  "summary_text": string, // Direct 2-3 sentence executive brief (do not prefix with "Summary:")
+  "summary_text": string, // Direct executive brief (do not prefix with "Summary:")
   "extracted_items": [
     {
-      "action": string, // Specific action item or task required
+      "action": string, // Specific action item, reminder, or task
       "deadline": string, // Mentioned deadline or "None"
       "assignee": string // Person responsible or "You"
     }

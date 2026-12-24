@@ -338,15 +338,53 @@ export async function listMetaTemplates(customToken?: string, customWabaId?: str
     throw new Error('WHATSAPP_ACCESS_TOKEN and WHATSAPP_BUSINESS_ACCOUNT_ID must be configured.');
   }
 
-  const response = await fetch(`https://graph.facebook.com/v21.0/${wabaId}/message_templates`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
+  const fields = 'id,name,status,category,language,components,rejected_reason';
+  const response = await fetch(
+    `https://graph.facebook.com/v21.0/${wabaId}/message_templates?fields=${fields}&limit=100`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      cache: 'no-store',
+    }
+  );
 
   const data = await response.json();
   if (!response.ok) {
     throw new Error(`Meta Template Fetch Error (${response.status}): ${JSON.stringify(data)}`);
+  }
+
+  return data;
+}
+
+/**
+ * Deletes a registered template by name from Meta Graph API.
+ */
+export async function deleteMetaTemplate(
+  templateName: string,
+  customToken?: string,
+  customWabaId?: string
+) {
+  const token = customToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const wabaId = customWabaId || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
+
+  if (!token || !wabaId) {
+    throw new Error('WHATSAPP_ACCESS_TOKEN and WHATSAPP_BUSINESS_ACCOUNT_ID must be configured.');
+  }
+
+  const response = await fetch(
+    `https://graph.facebook.com/v21.0/${wabaId}/message_templates?name=${encodeURIComponent(templateName)}`,
+    {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(`Meta Template Delete Error (${response.status}): ${JSON.stringify(data)}`);
   }
 
   return data;

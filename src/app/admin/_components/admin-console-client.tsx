@@ -19,10 +19,15 @@ import {
   Bell,
   Building2,
   Calculator,
+  Check,
+  CheckCheck,
   CheckCircle2,
   Clock,
+  CornerUpLeft,
   Cpu,
   Database,
+  ExternalLink,
+  Eye,
   FileClock,
   Globe,
   Inbox,
@@ -35,6 +40,7 @@ import {
   Menu,
   MessageSquare,
   Moon,
+  Plus,
   RefreshCw,
   Search,
   Send,
@@ -44,8 +50,10 @@ import {
   Sliders,
   Sparkles,
   Sun,
+  Trash2,
   UserCog,
   Users,
+  Wand2,
   X,
 } from "lucide-react";
 import {
@@ -86,9 +94,93 @@ type AdminTab =
   | "admins"
   | "error_logs"
   | "notices"
+  | "whatsapp_templates"
   | "plans"
   | "visitors_logs"
   | "settings";
+
+type WhatsAppTemplateButtonDraft = {
+  type: "QUICK_REPLY" | "URL";
+  text: string;
+  payload?: string;
+  url?: string;
+};
+
+type WhatsAppTemplateDraft = {
+  name: string;
+  category: "UTILITY" | "MARKETING" | "AUTHENTICATION";
+  language: string;
+  description: string;
+  headerText: string;
+  bodyText: string;
+  footerText: string;
+  sampleVariables: string[];
+  buttons: WhatsAppTemplateButtonDraft[];
+  complianceNotes?: string;
+};
+
+type MetaTemplateComponent = {
+  type?: string;
+  format?: string;
+  text?: string;
+  buttons?: Array<{ type?: string; text?: string; url?: string }>;
+};
+
+type MetaTemplateItem = {
+  id?: string;
+  name: string;
+  status?: string;
+  category?: string;
+  language?: string;
+  rejected_reason?: string;
+  components?: MetaTemplateComponent[];
+};
+
+const WA_TEMPLATE_PRESETS: Array<{ label: string; category: "UTILITY" | "MARKETING"; prompt: string }> = [
+  {
+    label: "Trial Limit Reached",
+    category: "UTILITY",
+    prompt:
+      "Notify a Strike user that they have used all {{1}} emails included in their 7-day free trial. Explain politely that real-time WhatsApp alerts are paused until they choose a plan, include their first name and a button to open their dashboard at https://strike.mohitkumawat.in/dashboard.",
+  },
+  {
+    label: "VIP Sender Alert",
+    category: "UTILITY",
+    prompt:
+      "Immediate utility alert when a VIP contact ({{1}}) sends an email with subject ({{2}}) and a concise 1-line summary ({{3}}). Include quick reply buttons to mark handled or view details.",
+  },
+  {
+    label: "Morning Briefing Digest",
+    category: "UTILITY",
+    prompt:
+      "Morning utility summary telling {{1}} that {{2}} important emails arrived overnight, highlighting the top subject ({{3}}), with quick reply buttons to read the full briefing now or open the dashboard.",
+  },
+  {
+    label: "Reconnect Mailbox",
+    category: "UTILITY",
+    prompt:
+      "Account alert letting {{1}} know their connected mailbox ({{2}}) needs a quick 1-click reconnect so Strike can resume syncing their important emails, with a URL button to https://strike.mohitkumawat.in/dashboard.",
+  },
+];
+
+const EMPTY_WA_DRAFT: WhatsAppTemplateDraft = {
+  name: "",
+  category: "UTILITY",
+  language: "en_US",
+  description: "",
+  headerText: "",
+  bodyText: "",
+  footerText: "Strike Email Intelligence",
+  sampleVariables: [],
+  buttons: [],
+  complianceNotes: "",
+};
+
+function count_wa_placeholders(bodyText: string): number {
+  const matches = [...bodyText.matchAll(/\{\{(\d+)\}\}/g)];
+  if (matches.length === 0) return 0;
+  return Math.max(...matches.map((m) => Number(m[1]) || 0));
+}
 
 type ExpenseRange = "today" | "7d" | "30d" | "month" | "year" | "all";
 
@@ -356,6 +448,15 @@ export function AdminConsoleClient({
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
+  // Super Admin WhatsApp Template Studio state (Claude Haiku 5.5 + Meta WABA)
+  const [metaTemplates, setMetaTemplates] = useState<MetaTemplateItem[]>([]);
+  const [waLoading, setWaLoading] = useState(false);
+  const [waError, setWaError] = useState<string | null>(null);
+  const [waPrompt, setWaPrompt] = useState("");
+  const [waGenerating, setWaGenerating] = useState(false);
+  const [waAiMeta, setWaAiMeta] = useState<{ model: string; inTok?: number | null; outTok?: number | null } | null>(null);
+  const [waDraft, setWaDraft] = useState<WhatsAppTemplateDraft>(EMPTY_WA_DRAFT);
+
   useEffect(() => {
     setMounted(true);
   }, []);
@@ -435,6 +536,28 @@ export function AdminConsoleClient({
     }
   }, [selectedClientId, selectedSeverity]);
 
+  const loadMetaTemplates = useCallback(async () => {
+    if (!isSuperAdmin) return;
+    setWaLoading(true);
+    setWaError(null);
+    try {
+      const res = await fetch("/api/admin/whatsapp-templates", { cache: "no-store" });
+      const data = (await res.json()) as {
+        templates?: MetaTemplateItem[];
+        error?: string;
+      };
+      if (res.ok) {
+        setMetaTemplates(data.templates || []);
+      } else {
+        setWaError(data.error || "Could not load templates from Meta.");
+      }
+    } catch {
+      setWaError("Network error while fetching Meta WhatsApp templates.");
+    } finally {
+      setWaLoading(false);
+    }
+  }, [isSuperAdmin]);
+
   useEffect(() => {
     void loadAll(false);
   }, [loadAll]);
@@ -443,7 +566,88 @@ export function AdminConsoleClient({
     if (tab === "error_logs") {
       void loadErrorLogs();
     }
-  }, [tab, loadErrorLogs]);
+    if (tab === "whatsapp_templates" && isSuperAdmin) {
+      void loadMetaTemplates();
+    }
+  }, [tab, loadErrorLogs, loadMetaTemplates, isSuperAdmin]);
+
+  async function handleGenerateWaTemplate(overridePrompt?: string, overrideCategory?: "UTILITY" | "MARKETING" | "AUTHENTICATION") {
+    const promptToUse = (overridePrompt ?? waPrompt).trim();
+    const categoryToUse = overrideCategory ?? waDraft.category;
+    if (promptToUse.length < 5) {
+      showNotice("Describe what this WhatsApp template should say (at least 5 characters).", "error");
+      return;
+    }
+    setWaGenerating(true);
+    setWaError(null);
+    try {
+      const res = await fetch("/api/admin/whatsapp-templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "generate",
+          prompt: promptToUse,
+          category: categoryToUse,
+          language: waDraft.language || "en_US",
+        }),
+      });
+      const data = (await res.json()) as {
+        draft?: WhatsAppTemplateDraft;
+        model?: string;
+        input_tokens?: number | null;
+        output_tokens?: number | null;
+        error?: string;
+      };
+      if (!res.ok || !data.draft) {
+        showNotice(data.error || "Claude could not generate a template draft.", "error");
+        return;
+      }
+      setWaDraft(data.draft);
+      setWaAiMeta({
+        model: data.model || "claude-haiku-5-5",
+        inTok: data.input_tokens,
+        outTok: data.output_tokens,
+      });
+      showNotice("Claude drafted your Meta-compliant template — inspect the live preview and click Approve & Register when ready.", "success");
+    } catch {
+      showNotice("Failed to reach Claude template designer.", "error");
+    } finally {
+      setWaGenerating(false);
+    }
+  }
+
+  function loadExistingMetaTemplateIntoPreview(tpl: MetaTemplateItem) {
+    const comps = tpl.components || [];
+    const header = comps.find((c) => c.type === "HEADER")?.text || "";
+    const body = comps.find((c) => c.type === "BODY")?.text || "";
+    const footer = comps.find((c) => c.type === "FOOTER")?.text || "";
+    const btnComp = comps.find((c) => c.type === "BUTTONS");
+    const buttons: WhatsAppTemplateButtonDraft[] = (btnComp?.buttons || [])
+      .filter((b) => b.type === "QUICK_REPLY" || b.type === "URL")
+      .slice(0, 3)
+      .map((b) => ({
+        type: b.type === "URL" ? "URL" : "QUICK_REPLY",
+        text: b.text || "",
+        url: b.url || undefined,
+      }));
+    const varCount = count_wa_placeholders(body);
+    setWaDraft({
+      name: tpl.name,
+      category:
+        tpl.category === "MARKETING" || tpl.category === "AUTHENTICATION"
+          ? tpl.category
+          : "UTILITY",
+      language: tpl.language || "en_US",
+      description: `Loaded from Meta (${tpl.status || "UNKNOWN"})`,
+      headerText: header,
+      bodyText: body,
+      footerText: footer,
+      sampleVariables: Array.from({ length: varCount }, (_, idx) => `Sample ${idx + 1}`),
+      buttons,
+      complianceNotes: tpl.rejected_reason ? `Meta note: ${tpl.rejected_reason}` : "",
+    });
+    setWaAiMeta(null);
+  }
 
   /* ══════ Data Loaders end here ══════ */
 
@@ -552,6 +756,13 @@ export function AdminConsoleClient({
       group: "OPERATIONS",
       items: [
         { key: "notices", label: "Notices & Inbox", icon: Megaphone },
+        {
+          key: "whatsapp_templates",
+          label: "WhatsApp Templates",
+          icon: MessageSquare,
+          superOnly: true,
+          badge: metaTemplates.length || undefined,
+        },
         { key: "plans", label: "Trial & Plans", icon: Sliders },
         { key: "visitors_logs", label: "Visitors & Audit", icon: FileClock },
       ],
@@ -3349,6 +3560,733 @@ export function AdminConsoleClient({
                   </section>
                 </>
               )}
+
+              {/* ══════ TAB: WHATSAPP TEMPLATES STUDIO (SUPER ADMIN — CLAUDE + META) ══════ */}
+              {tab === "whatsapp_templates" && isSuperAdmin && (() => {
+                const placeholderCount = count_wa_placeholders(waDraft.bodyText);
+                const normalizedSamples = Array.from({ length: placeholderCount }, (_, idx) => waDraft.sampleVariables[idx] || "");
+                const isNameValid = /^[a-z0-9_]{3,64}$/.test(waDraft.name);
+                const allSamplesFilled = placeholderCount === 0 || normalizedSamples.every((s) => s.trim().length > 0);
+                const isBodyValid = waDraft.bodyText.trim().length >= 10 && waDraft.bodyText.length <= 1024;
+                const canRegister = isNameValid && isBodyValid && allSamplesFilled;
+
+                // Split body around {{1}}, {{2}} so variables render live with sample values highlighted
+                const previewParts = (waDraft.bodyText || "Describe a scenario on the left and click Generate with Claude — or start typing your message body here to see a live WhatsApp preview.").split(/(\{\{\d+\}\})/g);
+
+                return (
+                  <>
+                    <div className="adm-page-head">
+                      <div>
+                        <h1 className="adm-page-title">WhatsApp Template Studio</h1>
+                        <p className="adm-page-sub">
+                          Design Meta-compliant WhatsApp Utility templates with Claude Haiku 5.5, inspect a live chat preview, and register directly to your WhatsApp Business Account.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn-secondary"
+                        disabled={waLoading}
+                        onClick={() => void loadMetaTemplates()}
+                      >
+                        <RefreshCw size={14} className={waLoading ? "adm-spin" : ""} />
+                        {waLoading ? "Syncing Meta..." : "Refresh Meta Templates"}
+                      </button>
+                    </div>
+
+                    {waError && (
+                      <div className="adm-toast adm-toast-err" style={{ marginBottom: 14 }}>
+                        <AlertTriangle size={15} />
+                        <span>{waError}</span>
+                      </div>
+                    )}
+
+                    {/* Top 12-Col Grid: Designer (7 cols) + Live WhatsApp Preview (5 cols) */}
+                    <section className="adm-grid-12">
+                      {/* Left 7 Cols: Claude AI Generator + Editable Template Form */}
+                      <div className="adm-col-7" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                        {/* Claude AI Prompt Card */}
+                        <div className="adm-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                            <div>
+                              <h2 className="adm-card-title">
+                                <Sparkles size={16} /> Design with Claude Haiku 5.5
+                              </h2>
+                              <p className="adm-card-sub">
+                                Pick a Strike preset or describe any notification scenario — Claude drafts a Meta-ready template automatically.
+                              </p>
+                            </div>
+                            {waAiMeta && (
+                              <span className="adm-pill adm-pill-lime">
+                                {waAiMeta.model}
+                                {waAiMeta.inTok != null ? ` · ${waAiMeta.inTok}/${waAiMeta.outTok} tok` : ""}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* 1-Click Preset Chips */}
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            {WA_TEMPLATE_PRESETS.map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                className="adm-btn adm-btn-secondary"
+                                style={{ padding: "5px 10px", fontSize: 11.5 }}
+                                disabled={waGenerating}
+                                onClick={() => {
+                                  setWaPrompt(preset.prompt);
+                                  setWaDraft((prev) => ({ ...prev, category: preset.category }));
+                                  void handleGenerateWaTemplate(preset.prompt, preset.category);
+                                }}
+                              >
+                                <Wand2 size={12} /> {preset.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="adm-field">
+                            <label className="adm-label" htmlFor="wa-claude-prompt">
+                              Template Brief for Claude
+                            </label>
+                            <textarea
+                              id="wa-claude-prompt"
+                              className="adm-textarea"
+                              rows={3}
+                              placeholder="Example: Notify a user when they reach 80% of their 150-email 7-day trial, politely reminding them how many emails remain and linking to their dashboard."
+                              value={waPrompt}
+                              onChange={(e) => setWaPrompt(e.target.value)}
+                            />
+                          </div>
+
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                              <select
+                                className="adm-select"
+                                aria-label="Template category"
+                                style={{ width: "auto", minWidth: 145 }}
+                                value={waDraft.category}
+                                onChange={(e) =>
+                                  setWaDraft((prev) => ({
+                                    ...prev,
+                                    category: e.target.value as WhatsAppTemplateDraft["category"],
+                                  }))
+                                }
+                              >
+                                <option value="UTILITY">UTILITY (Recommended)</option>
+                                <option value="MARKETING">MARKETING</option>
+                                <option value="AUTHENTICATION">AUTHENTICATION</option>
+                              </select>
+                              <select
+                                className="adm-select"
+                                aria-label="Template language"
+                                style={{ width: "auto", minWidth: 115 }}
+                                value={waDraft.language}
+                                onChange={(e) => setWaDraft((prev) => ({ ...prev, language: e.target.value }))}
+                              >
+                                <option value="en_US">English (en_US)</option>
+                                <option value="en">English (en)</option>
+                                <option value="hi">Hindi (hi)</option>
+                              </select>
+                            </div>
+
+                            <button
+                              type="button"
+                              className="adm-btn adm-btn-primary"
+                              disabled={waGenerating || waPrompt.trim().length < 5}
+                              onClick={() => void handleGenerateWaTemplate()}
+                            >
+                              <Sparkles size={14} className={waGenerating ? "adm-spin" : ""} />
+                              {waGenerating ? "Designing with Claude..." : "Generate with Claude"}
+                            </button>
+                          </div>
+
+                          {waDraft.complianceNotes && (
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "var(--ink)",
+                                background: "var(--surface-muted)",
+                                border: "1px solid var(--line)",
+                                borderRadius: 9,
+                                padding: "8px 11px",
+                                display: "flex",
+                                alignItems: "flex-start",
+                                gap: 8,
+                              }}
+                            >
+                              <ShieldCheck size={14} style={{ flexShrink: 0, marginTop: 2, color: "var(--success)" }} />
+                              <span>{waDraft.complianceNotes}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Manual Template Editor Card */}
+                        <div className="adm-card" style={{ display: "flex", flexDirection: "column", gap: 13 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                            <h2 className="adm-card-title">
+                              <Sliders size={16} /> Template Editor &amp; Meta Specification
+                            </h2>
+                            <button
+                              type="button"
+                              className="adm-btn adm-btn-secondary"
+                              style={{ padding: "5px 10px", fontSize: 11.5 }}
+                              onClick={() => {
+                                setWaDraft(EMPTY_WA_DRAFT);
+                                setWaAiMeta(null);
+                              }}
+                            >
+                              Reset Draft
+                            </button>
+                          </div>
+
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+                            <div className="adm-field">
+                              <label className="adm-label" htmlFor="wa-tpl-name">
+                                Template Name (snake_case)
+                              </label>
+                              <input
+                                id="wa-tpl-name"
+                                className="adm-input"
+                                placeholder="strike_trial_limit_v1"
+                                value={waDraft.name}
+                                onChange={(e) =>
+                                  setWaDraft((prev) => ({
+                                    ...prev,
+                                    name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"),
+                                  }))
+                                }
+                              />
+                            </div>
+                            <div className="adm-field">
+                              <label className="adm-label" htmlFor="wa-tpl-header">
+                                Header Text (optional, max 60)
+                              </label>
+                              <input
+                                id="wa-tpl-header"
+                                className="adm-input"
+                                maxLength={60}
+                                placeholder="Strike Account Update"
+                                value={waDraft.headerText}
+                                onChange={(e) => setWaDraft((prev) => ({ ...prev, headerText: e.target.value }))}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="adm-field">
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                              <label className="adm-label" htmlFor="wa-tpl-body">
+                                Message Body (use {"{{1}}"}, {"{{2}}"} for dynamic values)
+                              </label>
+                              <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                                {waDraft.bodyText.length} / 1024
+                              </span>
+                            </div>
+                            <textarea
+                              id="wa-tpl-body"
+                              className="adm-textarea"
+                              rows={5}
+                              maxLength={1024}
+                              placeholder="Hi {{1}}, your Strike trial has reached {{2}} emails. Visit your dashboard to review your account status."
+                              value={waDraft.bodyText}
+                              onChange={(e) => {
+                                const nextBody = e.target.value;
+                                const nextCount = count_wa_placeholders(nextBody);
+                                setWaDraft((prev) => {
+                                  const nextVars = Array.from({ length: nextCount }, (_, idx) => prev.sampleVariables[idx] || "");
+                                  return { ...prev, bodyText: nextBody, sampleVariables: nextVars };
+                                });
+                              }}
+                            />
+                          </div>
+
+                          {placeholderCount > 0 && (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12, borderRadius: 10, background: "var(--surface-muted)", border: "1px solid var(--line)" }}>
+                              <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--ink)" }}>
+                                Sample Values for Meta Review ({placeholderCount} variable{placeholderCount === 1 ? "" : "s"} detected)
+                              </div>
+                              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+                                {normalizedSamples.map((val, idx) => (
+                                  <div key={idx} className="adm-field">
+                                    <label className="adm-label" htmlFor={`wa-var-${idx}`}>
+                                      {`{{${idx + 1}}}`} Example
+                                    </label>
+                                    <input
+                                      id={`wa-var-${idx}`}
+                                      className="adm-input"
+                                      placeholder={`Example for {{${idx + 1}}}`}
+                                      value={val}
+                                      onChange={(e) => {
+                                        const nextVars = [...normalizedSamples];
+                                        nextVars[idx] = e.target.value;
+                                        setWaDraft((prev) => ({ ...prev, sampleVariables: nextVars }));
+                                      }}
+                                    />
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="adm-field">
+                            <label className="adm-label" htmlFor="wa-tpl-footer">
+                              Footer Text (optional, max 60)
+                            </label>
+                            <input
+                              id="wa-tpl-footer"
+                              className="adm-input"
+                              maxLength={60}
+                              placeholder="Strike Email Intelligence"
+                              value={waDraft.footerText}
+                              onChange={(e) => setWaDraft((prev) => ({ ...prev, footerText: e.target.value }))}
+                            />
+                          </div>
+
+                          {/* Interactive Buttons Editor */}
+                          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                              <span className="adm-label" style={{ margin: 0 }}>
+                                Interactive Buttons ({waDraft.buttons.length} / 3)
+                              </span>
+                              {waDraft.buttons.length < 3 && (
+                                <button
+                                  type="button"
+                                  className="adm-btn adm-btn-secondary"
+                                  style={{ padding: "4px 9px", fontSize: 11.5 }}
+                                  onClick={() =>
+                                    setWaDraft((prev) => ({
+                                      ...prev,
+                                      buttons: [
+                                        ...prev.buttons,
+                                        { type: "QUICK_REPLY", text: "Open Dashboard", payload: "OPEN_DASHBOARD" },
+                                      ],
+                                    }))
+                                  }
+                                >
+                                  <Plus size={12} /> Add Button
+                                </button>
+                              )}
+                            </div>
+
+                            {waDraft.buttons.map((btn, idx) => (
+                              <div
+                                key={idx}
+                                style={{
+                                  display: "grid",
+                                  gridTemplateColumns: btn.type === "URL" ? "130px 1fr 1.2fr auto" : "130px 1fr auto",
+                                  gap: 8,
+                                  alignItems: "center",
+                                }}
+                              >
+                                <select
+                                  className="adm-select"
+                                  value={btn.type}
+                                  onChange={(e) => {
+                                    const nextType = e.target.value as "QUICK_REPLY" | "URL";
+                                    setWaDraft((prev) => ({
+                                      ...prev,
+                                      buttons: prev.buttons.map((b, i) =>
+                                        i === idx
+                                          ? {
+                                              type: nextType,
+                                              text: b.text,
+                                              ...(nextType === "URL"
+                                                ? { url: b.url || "https://strike.mohitkumawat.in/dashboard" }
+                                                : { payload: b.payload || "ACTION_CLICK" }),
+                                            }
+                                          : b,
+                                      ),
+                                    }));
+                                  }}
+                                >
+                                  <option value="QUICK_REPLY">Quick Reply</option>
+                                  <option value="URL">Website URL</option>
+                                </select>
+                                <input
+                                  className="adm-input"
+                                  maxLength={25}
+                                  placeholder="Button label (max 25)"
+                                  value={btn.text}
+                                  onChange={(e) =>
+                                    setWaDraft((prev) => ({
+                                      ...prev,
+                                      buttons: prev.buttons.map((b, i) =>
+                                        i === idx ? { ...b, text: e.target.value } : b,
+                                      ),
+                                    }))
+                                  }
+                                />
+                                {btn.type === "URL" && (
+                                  <input
+                                    className="adm-input"
+                                    placeholder="https://strike.mohitkumawat.in/dashboard"
+                                    value={btn.url || ""}
+                                    onChange={(e) =>
+                                      setWaDraft((prev) => ({
+                                        ...prev,
+                                        buttons: prev.buttons.map((b, i) =>
+                                          i === idx ? { ...b, url: e.target.value } : b,
+                                        ),
+                                      }))
+                                    }
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  className="adm-icon-btn"
+                                  aria-label="Remove button"
+                                  onClick={() =>
+                                    setWaDraft((prev) => ({
+                                      ...prev,
+                                      buttons: prev.buttons.filter((_, i) => i !== idx),
+                                    }))
+                                  }
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: 4 }}>
+                            <button
+                              type="button"
+                              className="adm-btn adm-btn-primary"
+                              disabled={!canRegister}
+                              onClick={() =>
+                                askConfirm(
+                                  `Approve & Register "${waDraft.name}" to Meta?`,
+                                  `This will submit "${waDraft.name}" (${waDraft.category}, ${waDraft.language}) directly to your Meta WhatsApp Business Account for approval. Meta typically approves Utility templates in 1–5 minutes.`,
+                                  async () => {
+                                    const r = await fetch("/api/admin/whatsapp-templates", {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({
+                                        action: "register",
+                                        name: waDraft.name,
+                                        category: waDraft.category,
+                                        language: waDraft.language,
+                                        description: waDraft.description,
+                                        headerText: waDraft.headerText || undefined,
+                                        bodyText: waDraft.bodyText,
+                                        footerText: waDraft.footerText || undefined,
+                                        sampleVariables: normalizedSamples,
+                                        buttons: waDraft.buttons,
+                                      }),
+                                    });
+                                    const resData = (await r.json()) as { ok?: boolean; error?: string; meta?: { status?: string } };
+                                    if (r.ok && resData.ok) {
+                                      showNotice(
+                                        `Registered "${waDraft.name}" with Meta (Status: ${resData.meta?.status || "PENDING"}).`,
+                                        "success",
+                                      );
+                                      await loadMetaTemplates();
+                                    } else {
+                                      showNotice(resData.error || "Meta rejected template registration.", "error");
+                                    }
+                                  },
+                                )
+                              }
+                            >
+                              <Send size={14} /> Approve &amp; Register Template to Meta
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right 5 Cols: Live Realistic WhatsApp Bubble Preview */}
+                      <div className="adm-col-5" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                        <div
+                          className="adm-card"
+                          style={{
+                            padding: 0,
+                            overflow: "hidden",
+                            display: "flex",
+                            flexDirection: "column",
+                            position: "sticky",
+                            top: 16,
+                          }}
+                        >
+                          {/* Phone Header */}
+                          <div
+                            style={{
+                              background: "#1e2821",
+                              color: "#f5f6f0",
+                              padding: "13px 16px",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 10,
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                              <div
+                                style={{
+                                  width: 34,
+                                  height: 34,
+                                  borderRadius: "50%",
+                                  background: "#d6f58a",
+                                  color: "#1e2821",
+                                  display: "grid",
+                                  placeItems: "center",
+                                  fontWeight: 800,
+                                  fontSize: 13,
+                                }}
+                              >
+                                S
+                              </div>
+                              <div>
+                                <div style={{ fontSize: 13.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}>
+                                  <span>Strike Alerts</span>
+                                  <CheckCircle2 size={13} style={{ color: "#d6f58a" }} />
+                                </div>
+                                <div style={{ fontSize: 11, color: "rgba(245, 246, 240, 0.72)" }}>
+                                  Live WhatsApp Preview · {waDraft.category}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="adm-pill adm-pill-lime" style={{ fontSize: 10.5 }}>
+                              {waDraft.language}
+                            </span>
+                          </div>
+
+                          {/* Chat Wallpaper Canvas */}
+                          <div
+                            style={{
+                              padding: "20px 16px",
+                              background: isDark
+                                ? "linear-gradient(180deg, #121814 0%, #17201a 100%)"
+                                : "linear-gradient(180deg, #eae8df 0%, #e1e3d7 100%)",
+                              minHeight: 320,
+                              display: "flex",
+                              flexDirection: "column",
+                              justifyContent: "flex-start",
+                              gap: 10,
+                            }}
+                          >
+                            <div style={{ alignSelf: "center", fontSize: 10.5, padding: "3px 10px", borderRadius: 999, background: isDark ? "rgba(255,255,255,0.08)" : "rgba(30,40,33,0.08)", color: "var(--muted)", fontWeight: 600 }}>
+                              TODAY
+                            </div>
+
+                            {/* Incoming Message Bubble */}
+                            <div
+                              style={{
+                                maxWidth: "92%",
+                                background: isDark ? "#1f2c24" : "#ffffff",
+                                borderRadius: "14px 14px 14px 4px",
+                                boxShadow: "0 4px 14px rgba(0,0,0,0.08)",
+                                border: isDark ? "1px solid rgba(255,255,255,0.08)" : "1px solid rgba(30,40,33,0.08)",
+                                overflow: "hidden",
+                              }}
+                            >
+                              <div style={{ padding: "12px 14px 10px" }}>
+                                {waDraft.headerText.trim() && (
+                                  <div style={{ fontSize: 13.5, fontWeight: 750, color: "var(--ink)", marginBottom: 6 }}>
+                                    {waDraft.headerText}
+                                  </div>
+                                )}
+                                <div
+                                  style={{
+                                    fontSize: 13,
+                                    lineHeight: 1.5,
+                                    color: "var(--ink)",
+                                    whiteSpace: "pre-wrap",
+                                    wordBreak: "break-word",
+                                  }}
+                                >
+                                  {previewParts.map((part, i) => {
+                                    const m = part.match(/^\{\{(\d+)\}\}$/);
+                                    if (!m) return <span key={i}>{part}</span>;
+                                    const varIdx = Number(m[1]) - 1;
+                                    const sample = normalizedSamples[varIdx];
+                                    return (
+                                      <span
+                                        key={i}
+                                        style={{
+                                          background: "rgba(181, 224, 92, 0.28)",
+                                          color: "var(--ink)",
+                                          padding: "0 5px",
+                                          borderRadius: 4,
+                                          fontWeight: 650,
+                                        }}
+                                        title={`Variable ${part}`}
+                                      >
+                                        {sample || part}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    alignItems: "center",
+                                    marginTop: 8,
+                                    gap: 8,
+                                  }}
+                                >
+                                  <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                                    {waDraft.footerText.trim() || " "}
+                                  </span>
+                                  <span style={{ fontSize: 10.5, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 3 }}>
+                                    12:45 PM <CheckCheck size={12} style={{ color: "#3b82f6" }} />
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Interactive Template Buttons */}
+                              {waDraft.buttons.length > 0 && (
+                                <div style={{ borderTop: "1px solid var(--line)", display: "flex", flexDirection: "column" }}>
+                                  {waDraft.buttons.map((btn, idx) => (
+                                    <div
+                                      key={idx}
+                                      style={{
+                                        padding: "9px 12px",
+                                        textAlign: "center",
+                                        fontSize: 12.5,
+                                        fontWeight: 650,
+                                        color: isDark ? "#d6f58a" : "#1d6b41",
+                                        borderTop: idx > 0 ? "1px solid var(--line)" : "none",
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        gap: 6,
+                                      }}
+                                    >
+                                      {btn.type === "URL" ? <ExternalLink size={13} /> : <CornerUpLeft size={13} />}
+                                      <span>{btn.text || "Button"}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Meta Validation Readiness Bar */}
+                          <div style={{ padding: "12px 16px", background: "var(--surface)", borderTop: "1px solid var(--line)", display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            <span className={`adm-pill ${isNameValid ? "adm-pill-ok" : "adm-pill-muted"}`}>
+                              {isNameValid ? <Check size={11} /> : null} Name: {waDraft.name || "required"}
+                            </span>
+                            <span className={`adm-pill ${isBodyValid ? "adm-pill-ok" : "adm-pill-muted"}`}>
+                              {isBodyValid ? <Check size={11} /> : null} Body Ready
+                            </span>
+                            <span className={`adm-pill ${allSamplesFilled ? "adm-pill-ok" : "adm-pill-warn"}`}>
+                              {allSamplesFilled ? <Check size={11} /> : null} {placeholderCount} Var Sample{placeholderCount === 1 ? "" : "s"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* Live Registered Meta Templates Table */}
+                    <section className="adm-card" style={{ marginTop: 18 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+                        <div>
+                          <h2 className="adm-card-title">
+                            <MessageSquare size={16} /> Registered Meta WhatsApp Templates ({metaTemplates.length})
+                          </h2>
+                          <p className="adm-card-sub">
+                            Live status directly from your Meta WhatsApp Business Account. Click Preview to inspect or clone any template.
+                          </p>
+                        </div>
+                      </div>
+
+                      {waLoading && metaTemplates.length === 0 ? (
+                        <p style={{ color: "var(--muted)", fontSize: 13 }}>Loading live templates from Meta Graph API...</p>
+                      ) : metaTemplates.length === 0 ? (
+                        <p style={{ color: "var(--muted)", fontSize: 13 }}>No templates returned from Meta yet.</p>
+                      ) : (
+                        <div className="adm-table-wrap">
+                          <table className="adm-table">
+                            <thead>
+                              <tr>
+                                <th>Template Name</th>
+                                <th>Category</th>
+                                <th>Language</th>
+                                <th>Meta Status</th>
+                                <th>Message Preview</th>
+                                <th style={{ textAlign: "right" }}>Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {metaTemplates.map((tpl) => {
+                                const bodyText = tpl.components?.find((c) => c.type === "BODY")?.text || "—";
+                                const statusUpper = (tpl.status || "UNKNOWN").toUpperCase();
+                                const statusClass =
+                                  statusUpper === "APPROVED"
+                                    ? "adm-pill-ok"
+                                    : statusUpper === "REJECTED"
+                                    ? "adm-pill-err"
+                                    : "adm-pill-warn";
+                                return (
+                                  <tr key={tpl.id || `${tpl.name}-${tpl.language}`}>
+                                    <td>
+                                      <strong style={{ fontFamily: "monospace", fontSize: 12.5 }}>{tpl.name}</strong>
+                                    </td>
+                                    <td>
+                                      <span className="adm-pill adm-pill-muted">{tpl.category || "—"}</span>
+                                    </td>
+                                    <td style={{ fontSize: 12 }}>{tpl.language || "en_US"}</td>
+                                    <td>
+                                      <span className={`adm-pill ${statusClass}`} title={tpl.rejected_reason || statusUpper}>
+                                        {statusUpper}
+                                      </span>
+                                      {tpl.rejected_reason && tpl.rejected_reason !== "NONE" && (
+                                        <div style={{ fontSize: 11, color: "#b83b31", marginTop: 3 }}>{tpl.rejected_reason}</div>
+                                      )}
+                                    </td>
+                                    <td style={{ maxWidth: 360, fontSize: 12, color: "var(--muted)" }}>
+                                      {bodyText.length > 130 ? `${bodyText.slice(0, 130)}…` : bodyText}
+                                    </td>
+                                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                                      <div style={{ display: "inline-flex", gap: 6 }}>
+                                        <button
+                                          type="button"
+                                          className="adm-btn adm-btn-secondary"
+                                          style={{ padding: "5px 9px", fontSize: 11.5 }}
+                                          onClick={() => loadExistingMetaTemplateIntoPreview(tpl)}
+                                        >
+                                          <Eye size={12} /> Preview
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="adm-btn adm-btn-danger"
+                                          style={{ padding: "5px 9px", fontSize: 11.5 }}
+                                          onClick={() =>
+                                            askConfirm(
+                                              `Delete "${tpl.name}" from Meta?`,
+                                              `This permanently deletes "${tpl.name}" from your Meta WhatsApp Business Account. Any active code referencing this template will fail to send until replaced.`,
+                                              async () => {
+                                                const r = await fetch("/api/admin/whatsapp-templates", {
+                                                  method: "DELETE",
+                                                  headers: { "Content-Type": "application/json" },
+                                                  body: JSON.stringify({ name: tpl.name }),
+                                                });
+                                                const d = (await r.json()) as { ok?: boolean; error?: string };
+                                                if (r.ok && d.ok) {
+                                                  showNotice(`Deleted "${tpl.name}" from Meta.`, "success");
+                                                  await loadMetaTemplates();
+                                                } else {
+                                                  showNotice(d.error || "Could not delete template from Meta.", "error");
+                                                }
+                                              },
+                                              true,
+                                            )
+                                          }
+                                        >
+                                          <Trash2 size={12} />
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </section>
+                  </>
+                );
+              })()}
 
               {/* ══════ TAB 8: COMPANY & SYSTEM SETTINGS ══════ */}
               {tab === "settings" && (

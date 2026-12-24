@@ -40,10 +40,11 @@ export function preFilterEmail(input: {
     return { shouldTriage: false, reason: "promotional_subject_pattern" };
   }
 
-  // 4. Automated / No-reply sender heuristics
-  if (input.sender && /(no-reply|noreply|donotreply|system|alerts|updates|notifications)@/i.test(input.sender)) {
-    // Exceptions for specific important alerts could go here
-    return { shouldTriage: false, reason: "automated_sender_pattern" };
+  // 4. Bulk marketing / newsletter sender heuristics
+  // Intentionally allow noreply@, alerts@, notifications@, updates@ into AI triage so real
+  // bank/UPI alerts, OTPs, flight/train tickets, order deliveries, and interview updates are never dropped blindly.
+  if (input.sender && /(newsletter|marketing|promo|promotions|digest|deals|offers|mailer)@/i.test(input.sender)) {
+    return { shouldTriage: false, reason: "bulk_marketing_sender_pattern" };
   }
 
   return { shouldTriage: true, reason: "requires_triage" };
