@@ -27,6 +27,7 @@ import {
   Tag,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
 import { saveUserSettings } from "@/database/user-settings";
@@ -67,7 +68,7 @@ type SettingsTabProps = {
   onUpdateUserSettings?: (settings: Partial<UserSettings>) => void;
 };
 
-export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabProps) {
+export function SettingsTab({ email, userSettings, onUpdateUserSettings }: SettingsTabProps) {
   const router = useRouter();
 
   const initialPhone = parse_initial_phone(userSettings?.whatsapp_destination);
@@ -84,11 +85,9 @@ export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabP
   const [summaryStyle, setSummaryStyle] = useState<"brief" | "standard" | "detailed">(
     userSettings?.summary_style || "standard",
   );
+  // Action items on WhatsApp are OFF by default for shorter summaries; users can opt in here
   const [includeActionItems, setIncludeActionItems] = useState<boolean>(
-    userSettings?.include_action_items !== false,
-  );
-  const [includeGmailLabels, setIncludeGmailLabels] = useState<boolean>(
-    userSettings?.include_gmail_labels !== false,
+    userSettings?.include_action_items === true,
   );
   const [quietEnabled, setQuietEnabled] = useState<boolean>(
     userSettings?.quiet_hours?.enabled === true,
@@ -213,7 +212,7 @@ export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabP
           notify_on_important: true,
           summary_style: summaryStyle,
           include_action_items: includeActionItems,
-          include_gmail_labels: includeGmailLabels,
+          include_gmail_labels: false,
           quiet_hours: nextQuiet,
         },
         updated_at: new Date().toISOString(),
@@ -228,7 +227,7 @@ export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabP
         custom_priority_rules: nextRules,
         summary_style: summaryStyle,
         include_action_items: includeActionItems,
-        include_gmail_labels: includeGmailLabels,
+        include_gmail_labels: false,
         quiet_hours: nextQuiet,
       });
       setFeedback({ kind: "ok", text: "Saved your WhatsApp & Smart Rule preferences." });
@@ -561,15 +560,36 @@ export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabP
               </div>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
-              <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderRadius: 10, background: "var(--surface-muted)", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Include Action Items</span>
-                <input type="checkbox" checked={includeActionItems} onChange={(e) => setIncludeActionItems(e.target.checked)} />
-              </label>
-              <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px", borderRadius: 10, background: "var(--surface-muted)", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Show Gmail Labels</span>
-                <input type="checkbox" checked={includeGmailLabels} onChange={(e) => setIncludeGmailLabels(e.target.checked)} />
-              </label>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                padding: "12px 14px",
+                borderRadius: 10,
+                background: "var(--surface-muted)",
+              }}
+            >
+              <div>
+                <strong style={{ display: "block", fontSize: "0.86rem", color: "var(--ink)" }}>
+                  Include Action Items on WhatsApp
+                </strong>
+                <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                  Off by default for shorter, summary-only alerts. Turn on to append extracted to-dos below the summary (they are always saved on your dashboard).
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeActionItems}
+                aria-label="Include Action Items on WhatsApp"
+                data-on={String(includeActionItems)}
+                className="wr-switch"
+                onClick={() => setIncludeActionItems((prev) => !prev)}
+              >
+                <span className="wr-switch-dot" />
+              </button>
             </div>
           </section>
 
@@ -708,8 +728,8 @@ export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabP
           <div className="wr-card" style={{ padding: 0, overflow: "hidden" }}>
             <div style={{ padding: "14px 18px", background: "#1e2821", color: "#f2f6ec", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#d6f58a", color: "#1e2821", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 13 }}>
-                  ⚡
+                <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#d6f58a", color: "#1e2821", display: "grid", placeItems: "center", fontWeight: 800 }}>
+                  <Zap size={15} />
                 </div>
                 <div>
                   <strong style={{ display: "block", fontSize: "0.86rem" }}>Strike Alerts</strong>
@@ -717,7 +737,7 @@ export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabP
                 </div>
               </div>
               <span style={{ fontSize: "0.7rem", padding: "3px 8px", borderRadius: 999, background: "rgba(214,245,138,0.16)", color: "#d6f58a", fontWeight: 700 }}>
-                {summaryStyle}
+                {includeActionItems ? `${summaryStyle} · +to-dos` : `${summaryStyle} · summary only`}
               </span>
             </div>
 
@@ -734,10 +754,11 @@ export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabP
                   boxShadow: "0 4px 14px rgba(0,0,0,0.05)",
                 }}
               >
-                <div style={{ fontWeight: 750, marginBottom: 8 }}>⚡ [IMPORTANT EMAIL]</div>
-                <div><strong>From:</strong> Aarav Mehta &lt;aarav@horizon.in&gt;</div>
+                <div style={{ fontWeight: 750, marginBottom: 8 }}>New Email Summary</div>
+                <div><strong>From:</strong> Aarav Mehta</div>
+                <div><strong>Inbox:</strong> {email || "you@gmail.com"}</div>
+                <div><strong>Received:</strong> 24 Dec 2026, 4:24 pm IST</div>
                 <div><strong>Subject:</strong> Q3 Design Approval &amp; Invoice Request</div>
-                {includeGmailLabels && <div><strong>Labels:</strong> INBOX, IMPORTANT</div>}
                 <div style={{ marginTop: 10 }}>
                   <strong>Summary:</strong>
                   <div style={{ marginTop: 2, color: "var(--muted)" }}>{previewSummary}</div>
@@ -748,9 +769,11 @@ export function SettingsTab({ userSettings, onUpdateUserSettings }: SettingsTabP
                     <div style={{ marginTop: 2 }}>• Send final GST invoice <em>(Due: Friday 5 PM)</em></div>
                   </div>
                 )}
-                <div style={{ marginTop: 10, fontSize: "0.74rem", color: "var(--muted)", display: "flex", justifyContent: "space-between" }}>
-                  <span>Strike Email Intelligence</span>
-                  <span>10:42 AM ✓✓</span>
+                <div style={{ marginTop: 10, fontSize: "0.75rem", color: "var(--brand-plum)", wordBreak: "break-all" }}>
+                  Open in Gmail: mail.google.com/mail/u/0/#all/…
+                </div>
+                <div style={{ marginTop: 6, fontSize: "0.72rem", color: "var(--muted)", textAlign: "right" }}>
+                  4:25 PM ✓✓
                 </div>
               </div>
 

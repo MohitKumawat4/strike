@@ -154,8 +154,8 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
     const pref_record = prefs as Record<string, unknown>;
     const quiet_hours = pref_record.quiet_hours as { timezone?: string } | undefined;
     const timezone = quiet_hours?.timezone || "Asia/Kolkata";
-    const include_action_items = pref_record.include_action_items !== false;
-    const include_gmail_labels = pref_record.include_gmail_labels !== false;
+    // Action items on WhatsApp are OFF by default to keep alerts concise; user can opt in from Dashboard
+    const include_action_items = pref_record.include_action_items === true;
     const resolved_items = Array.isArray(extractedItems)
       ? extractedItems
       : ((extractedItems as Record<string, unknown> | undefined)?.action_items as unknown[]) || [];
@@ -188,9 +188,7 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
           actionItems: include_action_items ? resolved_items : [],
           emailMessageId: message.id,
           userId: message.user_id,
-          gmailLabels: include_gmail_labels ? message.labels : [],
           includeActionItems: include_action_items,
-          includeGmailLabels: include_gmail_labels,
         },
       },
     };

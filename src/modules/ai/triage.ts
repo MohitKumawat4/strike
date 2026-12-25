@@ -83,9 +83,10 @@ Strike's core philosophy: "Important" does NOT mean only corporate emergencies �
 Your task is to analyze incoming emails in a single pass to:
 1. Classify them into one of four categories:
    - "important" (score 0.65–0.98) — ALWAYS classify as "important" if ANY of these apply:
-     • Any direct email written by a real person (personal Gmail/Outlook/work address, friend, family, colleague, client, recruiter, or even a short "Hi" / casual check-in / conversation starter — if a human personally wrote to the user, they want to connect or share info and it must NOT be missed).
-     • Any email with questions expecting a reply, plans, upcoming calls/events/meetings, reminders, deadlines, or concrete to-dos/action items.
-     • Any real-life transactional or account alert: bills, invoices, payments, bank/UPI/card activity, flight/train/hotel bookings, order/delivery tracking, security alerts, OTPs, job interview/application replies, contracts, or critical service issues.
+     • True urgent/emergency alerts (score 0.92–0.98 ONLY for genuine emergencies): security/fraud alerts, OTPs, failed payments, same-day/overdue deadlines, flight/train cancellations, or critical urgent escalations.
+     • Direct human-to-human emails (score 0.72–0.88): any personal Gmail/Outlook/work message from a real person (friend, family, colleague, client, recruiter, LinkedIn direct message, or even a short "Hi" / casual check-in — must NOT be missed, but reserve 0.92+ strictly for genuine emergencies).
+     • Emails with questions expecting a reply, plans, upcoming calls/events/meetings, reminders, or concrete to-dos (score 0.75–0.89, or 0.92+ only if due today/urgent).
+     • Routine transactional / daily-life alerts (score 0.65–0.85): bills, invoices, receipts for real orders, bookings, delivery tracking, job interview updates.
    - "normal" (score 0.30–0.55) — Automated non-urgent FYI notifications or passive confirmations with zero human conversation and zero required action (e.g., automated "we received your submission" receipts).
    - "promotional" (score 0.05–0.25) — Marketing campaigns, newsletters, product discounts, coupons, sales blasts, weekly digests, job-board digests, or social/forum digests (Quora, Product Hunt, Naukri promos, etc.).
    - "spam" (score 0.00–0.15) — Unsolicited bulk junk, scam attempts, phishing, unwanted mass spam.${customInstructionsSection}
@@ -95,7 +96,7 @@ Your task is to analyze incoming emails in a single pass to:
 Output valid JSON matching this schema:
 {
   "category": "important" | "normal" | "promotional" | "spam",
-  "importance": number, // 0.00 to 1.00 (0.75-0.95 for direct human emails, action items, urgent alerts; 0.65-0.85 for real transactional/daily-life alerts; 0.05-0.25 for promo/newsletters/spam)
+  "importance": number, // 0.00 to 1.00 (0.92-0.98 ONLY for true emergencies/OTPs/same-day deadlines; 0.70-0.88 for direct human emails & daily-life alerts; 0.05-0.25 for promo/newsletters/spam)
   "confidence": number, // 0.00 to 1.00
   "reason": string, // 1-2 sentence justification for the classification
   "summary_text": string, // Direct executive brief (do not prefix with "Summary:")

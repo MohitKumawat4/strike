@@ -163,8 +163,8 @@ export default async function DashboardView({
         summary_style: (
           prefs.summary_style === "brief" || prefs.summary_style === "detailed" ? prefs.summary_style : "standard"
         ) as "brief" | "standard" | "detailed",
-        include_action_items: prefs.include_action_items !== false,
-        include_gmail_labels: prefs.include_gmail_labels !== false,
+        include_action_items: prefs.include_action_items === true,
+        include_gmail_labels: false,
         quiet_hours: {
           enabled: quietHoursRaw.enabled === true,
           start: typeof quietHoursRaw.start === "string" ? quietHoursRaw.start : "22:00",

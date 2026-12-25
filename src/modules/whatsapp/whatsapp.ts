@@ -243,14 +243,32 @@ export interface StrikeEmailAlertParams {
   includeGmailLabels?: boolean;
 }
 
+/**
+ * Formats a raw email "From" header cleanly for compact WhatsApp readability:
+ * prefers the clean display name (e.g. "Amit Saini via LinkedIn") so long
+ * auto-generated addresses don't wrap onto multiple clickable lines, falling
+ * back to the bare email address if no display name is present.
+ */
+function format_compact_sender(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = sanitize_plain_text(raw, { strip_markdown: true }).replace(/\n+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  const match = cleaned.match(/^"?([^"<]+?)"?\s*<([^>]+)>$/);
+  if (match) {
+    const displayName = match[1].trim();
+    const emailAddr = match[2].trim();
+    return shorten_clean_text(displayName || emailAddr, 90);
+  }
+  return shorten_clean_text(cleaned.replace(/^<|>$/g, ''), 90);
+}
+
 export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
-  const isUrgent = (params.importance ?? 0) >= 0.8 || params.category?.toUpperCase() === 'URGENT';
-  const headerBadge = isUrgent ? '🚨 *[URGENT EMAIL]*' : '⚡ *[IMPORTANT EMAIL]*';
+  // Reserve "Urgent Email" strictly for genuinely time-critical emergencies (>= 0.92)
+  const isUrgent = (params.importance ?? 0) >= 0.92 || params.category?.toUpperCase() === 'URGENT';
+  const headerBadge = isUrgent ? '🚨 *Urgent Email*' : '⚡ *New Email Summary*';
 
   // Sanitize sender, inbox, subject, and summary through shared V2 sanitizer (zero HTML tags or junk chars)
-  const cleanSender = params.sender
-    ? shorten_clean_text(sanitize_plain_text(params.sender, { strip_markdown: true }).replace(/\n+/g, ' '), 120)
-    : undefined;
+  const cleanSender = format_compact_sender(params.sender);
   const cleanMailbox = params.mailboxEmail
     ? shorten_clean_text(sanitize_plain_text(params.mailboxEmail, { strip_markdown: true }).replace(/\n+/g, ' '), 120)
     : undefined;
@@ -291,22 +309,21 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
     );
   }
 
-  const show_labels = params.includeGmailLabels !== false && params.gmailLabels && params.gmailLabels.length > 0;
+  // Keep WhatsApp metadata clean and scannable: no noisy Category or Gmail Labels lines
   const metaLines: string[] = [
-    cleanSender ? `👤 *From:* ${cleanSender}` : '',
-    cleanMailbox ? `📬 *Inbox:* ${cleanMailbox}` : '',
-    receivedLabel ? `🕒 *Received:* ${receivedLabel}` : '',
-    `📌 *Subject:* ${cleanSubject}`,
-    params.category ? `🏷️ *Category:* ${params.category.toUpperCase()}` : '',
-    show_labels ? `🗂️ *Labels:* ${params.gmailLabels!.join(', ')}` : '',
+    cleanSender ? `*From:* ${cleanSender}` : '',
+    cleanMailbox ? `*Inbox:* ${cleanMailbox}` : '',
+    receivedLabel ? `*Received:* ${receivedLabel}` : '',
+    `*Subject:* ${cleanSubject}`,
   ].filter(Boolean);
 
   const sections: string[] = [
     headerBadge,
     metaLines.join('\n'),
-    `📝 *Summary:*\n${cleanSummary}`,
+    `*Summary:*\n${cleanSummary}`,
   ];
 
+  // Action items are opt-in (OFF by default) so WhatsApp alerts stay short unless the user enables them
   const validActionItems = (params.actionItems || [])
     .map((item) => {
       const cleanAction = sanitize_plain_text(decodeHtmlEntities(item.action || ''), { strip_markdown: true }).replace(/\n+/g, ' ').trim();
@@ -317,15 +334,13 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
     })
     .filter(Boolean);
 
-  if (params.includeActionItems !== false && validActionItems.length > 0) {
-    sections.push(`✅ *Action Items:*\n${validActionItems.join('\n')}`);
+  if (params.includeActionItems === true && validActionItems.length > 0) {
+    sections.push(`*Action Items:*\n${validActionItems.join('\n')}`);
   }
 
   if (params.providerMessageId) {
-    sections.push(`🔗 *Open in Gmail:* https://mail.google.com/mail/u/0/#all/${encodeURIComponent(params.providerMessageId)}`);
+    sections.push(`Open in Gmail: https://mail.google.com/mail/u/0/#all/${encodeURIComponent(params.providerMessageId)}`);
   }
-
-  sections.push('🚀 _Strike Email Intelligence_');
 
   // Strict final typography normalization: trim line tails and collapse any 3+ newlines to exactly one blank line (\n\n)
   const messageText = (params.rawPreviewText
