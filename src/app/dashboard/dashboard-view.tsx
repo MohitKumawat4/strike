@@ -2,6 +2,7 @@ import { getPipelineControls } from "@/common/pipeline-controls";
 import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/config/supabase";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/database/supabase/server";
+import { is_microsoft_oauth_configured } from "@/modules/email/providers/email-provider";
 import { DashboardSetup } from "./_components/dashboard-setup";
 import { DashboardShell } from "./_components/dashboard-shell";
 
@@ -125,7 +126,7 @@ export default async function DashboardView({
   const [accountsResult, messagesResult, settingsResult, countsResult] = await Promise.all([
     db
       .from("email_accounts")
-      .select("id,provider,email_address,connection_status,last_successful_sync_at,created_at")
+      .select("id,provider,granted_scopes,email_address,connection_status,last_successful_sync_at,created_at")
       .order("created_at", { ascending: false }),
     db
       .from("email_messages")
@@ -231,6 +232,7 @@ export default async function DashboardView({
       counts={counts}
       receivedCount={counts.received}
       importantCount={counts.important}
+      microsoftOAuthReady={is_microsoft_oauth_configured()}
     />
   );
 }

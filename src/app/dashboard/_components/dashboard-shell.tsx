@@ -5,6 +5,7 @@ import type { PipelineControls } from "@/common/pipeline-controls";
 
 import Link from "next/link";
 import localFont from "next/font/local";
+import { AnimatePresence, motion } from "framer-motion";
 import { DashboardBrand } from "./dashboard-brand";
 import styles from "./dashboard-shell.module.css";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -12,15 +13,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "@/app/theme-provider";
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Bell,
   Blocks,
+  Building2,
   CheckCircle2,
+  ChevronDown,
   Compass,
+  Eye,
+  EyeOff,
   ExternalLink,
   FileText,
+  Globe,
   Inbox,
   LayoutDashboard,
+  Lock,
   LogOut,
   Mail,
   Menu,
@@ -28,7 +36,9 @@ import {
   Moon,
   Plus,
   Search,
+  Server,
   Settings2,
+  ShieldCheck,
   Sparkles,
   Sun,
   User,
@@ -36,6 +46,7 @@ import {
 } from "lucide-react";
 
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
+import { IMAP_PRESETS, type ImapPresetKey } from "@/shared/labels";
 import { MessageDetailDrawer } from "./message-detail-drawer";
 import { ConfirmModal } from "./confirm-modal";
 import { TopNoticeStrip } from "@/app/_components/top-notice-strip";
@@ -154,6 +165,43 @@ const SETUP_NAV_ITEMS: { key: TabKey; label: string; icon: typeof Inbox; count?:
 ];
 
 const ALL_NAV_ITEMS = [...WORKSPACE_NAV_ITEMS, ...SETUP_NAV_ITEMS];
+
+/* Deterministic 4-point vector sparkle bursts from the top, left side, and right side of the trial celebration card */
+const TRIAL_SPARKLE_PARTICLES: Array<{
+  id: string;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  size: number;
+  delay: number;
+  color: string;
+  rotate: number;
+}> = [
+  // Top burst (fanning upward & outward from top edge)
+  { id: "t1", startX: -90, startY: -130, endX: -165, endY: -245, size: 18, delay: 0.02, color: "#d6f58a", rotate: 65 },
+  { id: "t2", startX: -48, startY: -140, endX: -92, endY: -270, size: 14, delay: 0.08, color: "#f5c451", rotate: -55 },
+  { id: "t3", startX: -12, startY: -145, endX: -22, endY: -285, size: 22, delay: 0.0, color: "#d6f58a", rotate: 90 },
+  { id: "t4", startX: 24, startY: -145, endX: 46, endY: -278, size: 16, delay: 0.06, color: "#8fe388", rotate: 45 },
+  { id: "t5", startX: 62, startY: -138, endX: 118, endY: -262, size: 20, delay: 0.04, color: "#f5c451", rotate: -80 },
+  { id: "t6", startX: 104, startY: -128, endX: 182, endY: -238, size: 15, delay: 0.11, color: "#d6f58a", rotate: 70 },
+  { id: "t7", startX: -130, startY: -118, endX: -220, endY: -215, size: 13, delay: 0.14, color: "#c996e8", rotate: -40 },
+  { id: "t8", startX: 134, startY: -118, endX: 226, endY: -212, size: 14, delay: 0.13, color: "#8fe388", rotate: 50 },
+  // Left-side burst (shooting outward from left edge)
+  { id: "l1", startX: -195, startY: -85, endX: -325, endY: -145, size: 19, delay: 0.03, color: "#d6f58a", rotate: -75 },
+  { id: "l2", startX: -205, startY: -42, endX: -348, endY: -74, size: 15, delay: 0.09, color: "#f5c451", rotate: 60 },
+  { id: "l3", startX: -208, startY: 0, endX: -356, endY: -8, size: 21, delay: 0.01, color: "#8fe388", rotate: -95 },
+  { id: "l4", startX: -205, startY: 44, endX: -338, endY: 62, size: 16, delay: 0.07, color: "#d6f58a", rotate: 45 },
+  { id: "l5", startX: -195, startY: 88, endX: -312, endY: 132, size: 14, delay: 0.12, color: "#c996e8", rotate: -60 },
+  { id: "l6", startX: -188, startY: -112, endX: -288, endY: -190, size: 13, delay: 0.16, color: "#f5c451", rotate: 85 },
+  // Right-side burst (shooting outward from right edge)
+  { id: "r1", startX: 195, startY: -85, endX: 328, endY: -145, size: 19, delay: 0.03, color: "#f5c451", rotate: 75 },
+  { id: "r2", startX: 205, startY: -42, endX: 350, endY: -72, size: 16, delay: 0.08, color: "#d6f58a", rotate: -60 },
+  { id: "r3", startX: 208, startY: 2, endX: 358, endY: -6, size: 22, delay: 0.01, color: "#d6f58a", rotate: 95 },
+  { id: "r4", startX: 205, startY: 46, endX: 340, endY: 66, size: 15, delay: 0.07, color: "#8fe388", rotate: -45 },
+  { id: "r5", startX: 195, startY: 90, endX: 314, endY: 134, size: 14, delay: 0.12, color: "#f5c451", rotate: 60 },
+  { id: "r6", startX: 188, startY: -112, endX: 292, endY: -188, size: 13, delay: 0.15, color: "#c996e8", rotate: -85 },
+];
 
 /* ——————————————————————————————————————————————
  * Global Search Modal / Command Palette Component
@@ -669,6 +717,7 @@ type DashboardShellProps = {
   userSettings?: UserSettings | null;
   counts?: DashboardCounts;
   initialTab?: TabKey;
+  microsoftOAuthReady?: boolean;
   aiResults?: Array<{
     message_id: string;
     category: string;
@@ -689,6 +738,7 @@ export function DashboardShell({
   userSettings = null,
   initialTab = "overview",
   counts,
+  microsoftOAuthReady = false,
 }: DashboardShellProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -742,19 +792,166 @@ export function DashboardShell({
   const [currentUserSettings, setCurrentUserSettings] = useState<UserSettings | null>(userSettings);
   const [connectPromptSnoozed, setConnectPromptSnoozed] = useState(false);
 
+  /* Multi-Provider Mailbox Onboarding Modal State */
+  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
+  const [connectModalStep, setConnectModalStep] = useState<"choose" | "imap">("choose");
+  const [imapPreset, setImapPreset] = useState<ImapPresetKey>("hostinger");
+  const [imapEmail, setImapEmail] = useState("");
+  const [imapPassword, setImapPassword] = useState("");
+  const [showImapPassword, setShowImapPassword] = useState(false);
+  const [imapHost, setImapHost] = useState(IMAP_PRESETS.hostinger.host);
+  const [imapPort, setImapPort] = useState("993");
+  const [showAdvancedImap, setShowAdvancedImap] = useState(false);
+  const [imapSubmitting, setImapSubmitting] = useState(false);
+  const [imapFeedback, setImapFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  /* Celebratory 7-Day Free Trial Claimed Popup State (fires once user connects first mailbox) */
+  const [isTrialCelebrationOpen, setIsTrialCelebrationOpen] = useState(false);
+  const [celebratedMailbox, setCelebratedMailbox] = useState<string>("");
+
+  /* Option B: 2-Step Interactive Spotlight Tour (1. Connect Mail -> 2. WhatsApp Number) */
+  const [spotlightStep, setSpotlightStep] = useState<"connect_mail" | "whatsapp_number" | null>(null);
+  const [spotlightRect, setSpotlightRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({ width: 1280, height: 800 });
+
+  const tourStorageKey = `strike_spotlight_tour_done_${(email || "user").toLowerCase()}`;
+
+  const dismissSpotlightTour = useCallback(() => {
+    setSpotlightStep(null);
+    setSpotlightRect(null);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(tourStorageKey, "1");
+    }
+  }, [tourStorageKey]);
+
+  const startSpotlightStep = useCallback((step: "connect_mail" | "whatsapp_number") => {
+    if (step === "whatsapp_number") {
+      setActiveTab("settings");
+    }
+    setSpotlightStep(step);
+  }, []);
+
+  const triggerTrialCelebrationIfFirstTime = useCallback(
+    (connectedAddress?: string | null, forceShow = false) => {
+      if (typeof window === "undefined") return;
+      const storageKey = `strike_7d_trial_claimed_${(email || "user").toLowerCase()}`;
+      const alreadyClaimed = window.localStorage.getItem(storageKey) === "1";
+      if (!forceShow && alreadyClaimed) return;
+      window.localStorage.setItem(storageKey, "1");
+      if (connectedAddress) {
+        setCelebratedMailbox(connectedAddress);
+      }
+      setIsTrialCelebrationOpen(true);
+    },
+    [email],
+  );
+
   useEffect(() => {
     setCurrentUserSettings(userSettings);
   }, [userSettings]);
 
   // Recurring gentle reminder: if a new user still has 0 connected mailboxes and snoozes the bottom card,
-  // resurface it after 45 seconds until their first mailbox is connected.
+  // resurface it after 2 minutes (120s) until their first mailbox is connected.
   useEffect(() => {
     if (accounts.length > 0 || !connectPromptSnoozed) return;
     const timer = setTimeout(() => {
       setConnectPromptSnoozed(false);
-    }, 45_000);
+    }, 120_000);
     return () => clearTimeout(timer);
   }, [accounts.length, connectPromptSnoozed]);
+
+  // Auto-launch Option B 2-step Spotlight Tour for first-time users (or when ?tour=1 is visited)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (isConnectModalOpen || isTrialCelebrationOpen) return;
+
+    const forceTour = searchParams.get("tour") === "1";
+    const alreadyFinished = window.localStorage.getItem(tourStorageKey) === "1";
+
+    if (forceTour) {
+      const timer = setTimeout(() => startSpotlightStep("connect_mail"), 350);
+      return () => clearTimeout(timer);
+    }
+    if (alreadyFinished) return;
+
+    if (accounts.length === 0) {
+      const timer = setTimeout(() => startSpotlightStep("connect_mail"), 650);
+      return () => clearTimeout(timer);
+    }
+    if (!currentUserSettings?.whatsapp_destination) {
+      const timer = setTimeout(() => startSpotlightStep("whatsapp_number"), 650);
+      return () => clearTimeout(timer);
+    }
+  }, [
+    accounts.length,
+    currentUserSettings?.whatsapp_destination,
+    isConnectModalOpen,
+    isTrialCelebrationOpen,
+    searchParams,
+    tourStorageKey,
+    startSpotlightStep,
+  ]);
+
+  // Auto-complete Step 2 as soon as the user saves their WhatsApp number
+  useEffect(() => {
+    if (spotlightStep === "whatsapp_number" && currentUserSettings?.whatsapp_destination) {
+      dismissSpotlightTour();
+    }
+  }, [spotlightStep, currentUserSettings?.whatsapp_destination, dismissSpotlightTour]);
+
+  // Measure highlighted target element coordinates for the cleanly grayed-out spotlight cutout
+  useEffect(() => {
+    if (!spotlightStep || typeof window === "undefined") {
+      setSpotlightRect(null);
+      return;
+    }
+
+    const selector =
+      spotlightStep === "connect_mail"
+        ? '[data-tour="connect-mail"]'
+        : '[data-tour="whatsapp-number"]';
+
+    const updateRect = () => {
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+      const el = document.querySelector<HTMLElement>(selector);
+      if (!el) {
+        setSpotlightRect(null);
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      const pad = 8;
+      setSpotlightRect({
+        top: Math.max(4, r.top - pad),
+        left: Math.max(4, r.left - pad),
+        width: Math.min(window.innerWidth - 8, r.width + pad * 2),
+        height: r.height + pad * 2,
+      });
+    };
+
+    const initialMeasure = setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(selector);
+      if (el && spotlightStep === "whatsapp_number") {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      updateRect();
+    }, 120);
+
+    const followUpMeasure = setTimeout(updateRect, 420);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") dismissSpotlightTour();
+    };
+
+    window.addEventListener("resize", updateRect);
+    window.addEventListener("scroll", updateRect, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      clearTimeout(initialMeasure);
+      clearTimeout(followUpMeasure);
+      window.removeEventListener("resize", updateRect);
+      window.removeEventListener("scroll", updateRect, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [spotlightStep, activeTab, dismissSpotlightTour]);
 
   // Global Keyboard Shortcut: ⌘ K or Ctrl K to open search
   useEffect(() => {
@@ -768,28 +965,53 @@ export function DashboardShell({
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, []);
 
-  // Read URL status messages from OAuth redirect
+  // Read URL status messages from OAuth redirect (Google, Microsoft 365, and tab deep-links)
   useEffect(() => {
     const errorParam = searchParams.get("error");
     const successParam = searchParams.get("success");
+    const connectedParam = searchParams.get("connected");
+    const accountParam = searchParams.get("account");
+    const tabParam = searchParams.get("tab") as TabKey | null;
+
+    if (tabParam && ALL_NAV_ITEMS.some((n) => n.key === tabParam)) {
+      setActiveTab(tabParam);
+    }
 
     if (errorParam === "google_oauth_denied") {
       setBanner({
         type: "error",
-        text: "Google sign-in was canceled or access was denied. Please retry if you wish to connect your account.",
+        text: "Sign-in was canceled or access was denied. Please retry whenever you are ready.",
       });
     } else if (errorParam === "google_auth_failed") {
       setBanner({
         type: "error",
-        text: "Authentication with Google failed. Please check your credentials and try again.",
+        text: "Mailbox authentication failed. Please check your credentials and try again.",
       });
-    } else if (successParam === "account_connected") {
+    } else if (errorParam) {
+      setBanner({
+        type: "error",
+        text: errorParam,
+      });
+    } else if (connectedParam === "true" || successParam === "account_connected") {
       setBanner({
         type: "success",
-        text: "Gmail account successfully connected and monitoring enabled.",
+        text: accountParam
+          ? `Connected ${accountParam} and started syncing your recent emails.`
+          : "Mailbox connected and monitoring enabled.",
       });
+      // Launch celebratory 7-day trial popup on first mailbox connection and clean URL params
+      triggerTrialCelebrationIfFirstTime(accountParam || accounts[0]?.email_address || null);
+      if (typeof window !== "undefined") {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("connected");
+        cleanUrl.searchParams.delete("success");
+        cleanUrl.searchParams.delete("account");
+        window.history.replaceState({}, "", cleanUrl.pathname + cleanUrl.search);
+      }
+    } else if (searchParams.get("celebrate") === "trial") {
+      triggerTrialCelebrationIfFirstTime(accounts[0]?.email_address || email, true);
     }
-  }, [searchParams]);
+  }, [searchParams, accounts, email, triggerTrialCelebrationIfFirstTime]);
 
   // Silent background delta sync: automatically pulls newly arrived emails from Gmail API
   const isBackgroundSyncingRef = useRef(false);
@@ -878,7 +1100,81 @@ export function DashboardShell({
 
   // Connect Gmail Action Trigger
   function handleConnectGmail() {
-    window.location.href = "/api/auth/google";
+    if (spotlightStep === "connect_mail") {
+      setSpotlightStep(null);
+    }
+    setConnectModalStep("choose");
+    setImapFeedback(null);
+    setIsConnectModalOpen(true);
+  }
+
+  function handleSelectImapPreset(nextPreset: ImapPresetKey) {
+    setImapPreset(nextPreset);
+    setImapHost(IMAP_PRESETS[nextPreset].host);
+    setImapPort(String(IMAP_PRESETS[nextPreset].port));
+    setShowAdvancedImap(nextPreset === "custom");
+    setImapFeedback(null);
+  }
+
+  async function handleConnectImapSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setImapSubmitting(true);
+    setImapFeedback(null);
+    try {
+      const res = await fetch("/api/accounts/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "connect_imap",
+          preset: imapPreset,
+          email: imapEmail.trim(),
+          password: imapPassword,
+          host: imapHost.trim(),
+          port: Number(imapPort) || 993,
+        }),
+      });
+      const data = (await res.json()) as {
+        success?: boolean;
+        message?: string;
+        error?: string;
+        emailAddress?: string;
+      };
+      if (res.ok && data.success) {
+        const connectedAddr = data.emailAddress || imapEmail.trim();
+        const wasFirstMailbox = accounts.length === 0;
+        setImapFeedback({
+          kind: "ok",
+          text: data.message || `Connected ${connectedAddr}!`,
+        });
+        setImapPassword("");
+        setBanner({
+          type: "success",
+          text: data.message || `Connected ${connectedAddr} and synced recent emails.`,
+        });
+        router.refresh();
+        setTimeout(() => {
+          setIsConnectModalOpen(false);
+          setImapFeedback(null);
+          if (wasFirstMailbox) {
+            triggerTrialCelebrationIfFirstTime(connectedAddr);
+          } else {
+            triggerTrialCelebrationIfFirstTime(connectedAddr, false);
+          }
+        }, 450);
+      } else {
+        setImapFeedback({
+          kind: "err",
+          text: data.error || "Could not connect to this mailbox. Check your email and password.",
+        });
+      }
+    } catch {
+      setImapFeedback({
+        kind: "err",
+        text: "Network error while verifying mailbox. Please try again.",
+      });
+    } finally {
+      setImapSubmitting(false);
+    }
   }
 
   /* Derive user initials for avatar display */
@@ -1049,10 +1345,11 @@ export function DashboardShell({
           </button>
         </div>
 
-        {/* Right: Permanent Connect Mail CTA + WhatsApp Status + Actions */}
+        {/* Right: Permanent Connect Mail CTA + Guided Tour Trigger + WhatsApp Status + Actions */}
         <div className="header-actions">
           <button
             type="button"
+            data-tour="connect-mail"
             onClick={handleConnectGmail}
             title="Connect a new email inbox"
             style={{
@@ -1072,6 +1369,26 @@ export function DashboardShell({
           >
             <Plus size={13} />
             <span>Connect Mail</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => startSpotlightStep("connect_mail")}
+            title="Replay 2-step quick setup guide"
+            aria-label="Replay 2-step quick setup guide"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 30,
+              height: 30,
+              borderRadius: "50%",
+              border: "1px solid var(--line)",
+              background: "var(--surface)",
+              color: "var(--muted)",
+              cursor: "pointer",
+            }}
+          >
+            <Compass size={15} />
           </button>
           <button
             type="button"
@@ -1411,8 +1728,8 @@ export function DashboardShell({
         />
       )}
 
-      {/* Recurring Bottom-Right Onboarding Popup until the user connects their first mailbox */}
-      {accounts.length === 0 && !connectPromptSnoozed && (
+      {/* Recurring Bottom-Right Onboarding Popup until the user connects their first mailbox (2-minute snooze) */}
+      {accounts.length === 0 && !connectPromptSnoozed && !spotlightStep && !isConnectModalOpen && !isTrialCelebrationOpen && (
         <div
           role="status"
           aria-live="polite"
@@ -1486,6 +1803,1063 @@ export function DashboardShell({
           </button>
         </div>
       )}
+
+      {/* 3-Method Connect Mailbox Onboarding Modal (Google, Microsoft 365, Business Hosting / Webmail) */}
+      {isConnectModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="connect-mailbox-title"
+          onClick={() => !imapSubmitting && setIsConnectModalOpen(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 95,
+            background: "rgba(16, 22, 18, 0.56)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 540,
+              maxHeight: "92vh",
+              overflowY: "auto",
+              background: "var(--surface)",
+              border: "1px solid var(--line)",
+              borderRadius: 18,
+              padding: "22px 22px 20px",
+              boxShadow: "0 24px 64px rgba(0, 0, 0, 0.24)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 16,
+            }}
+          >
+            {/* Modal Header */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                {connectModalStep === "imap" && (
+                  <button
+                    type="button"
+                    disabled={imapSubmitting}
+                    onClick={() => {
+                      setConnectModalStep("choose");
+                      setImapFeedback(null);
+                    }}
+                    aria-label="Back to provider choices"
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 9,
+                      border: "1px solid var(--line)",
+                      background: "var(--surface-muted)",
+                      color: "var(--ink)",
+                      display: "grid",
+                      placeItems: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <ArrowLeft size={15} />
+                  </button>
+                )}
+                <div>
+                  <h2 id="connect-mailbox-title" style={{ margin: 0, fontSize: "1.18rem", fontWeight: 750, color: "var(--ink)" }}>
+                    {connectModalStep === "choose" ? "Connect Your Mailbox" : "Connect Company or Webmail Inbox"}
+                  </h2>
+                  <p style={{ margin: "3px 0 0", fontSize: "0.81rem", color: "var(--muted)" }}>
+                    {connectModalStep === "choose"
+                      ? "Choose where you normally read your personal or company emails."
+                      : "Read-only encrypted connection for Hostinger, Zoho, Yahoo, GoDaddy, and custom company domains."}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={imapSubmitting}
+                onClick={() => setIsConnectModalOpen(false)}
+                aria-label="Close modal"
+                style={{ border: 0, background: "transparent", color: "var(--muted)", padding: 4, cursor: "pointer" }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {connectModalStep === "choose" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
+                {/* Method 1: Google Gmail & Google Workspace */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.location.href = "/api/auth/google?provider=google";
+                  }}
+                  style={{
+                    textAlign: "left",
+                    padding: "15px 16px",
+                    borderRadius: 13,
+                    border: "1px solid var(--line)",
+                    background: "var(--surface-muted)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 14,
+                    cursor: "pointer",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                    <span
+                      style={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: 10,
+                        background: "var(--priority-surface)",
+                        color: "var(--brand-plum)",
+                        display: "grid",
+                        placeItems: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Mail size={18} />
+                    </span>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: "0.93rem", color: "var(--ink)" }}>
+                          Google / Gmail &amp; Google Workspace
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: "0.68rem",
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            background: "var(--priority-surface)",
+                            color: "var(--brand-plum)",
+                          }}
+                        >
+                          1-Click Instant Push
+                        </span>
+                      </div>
+                      <span style={{ display: "block", marginTop: 3, fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.45 }}>
+                        Personal <strong>@gmail.com</strong> accounts or company emails (<strong>hr@company.com</strong>, <strong>info@company.com</strong>) that open inside Gmail.
+                      </span>
+                    </div>
+                  </div>
+                  <ArrowRight size={16} style={{ color: "var(--muted)", flexShrink: 0 }} />
+                </button>
+
+                {/* Method 2: Microsoft Outlook & Microsoft 365 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!microsoftOAuthReady) {
+                      setImapFeedback({
+                        kind: "err",
+                        text: "Microsoft 1-click sign-in is being activated. Once MICROSOFT_CLIENT_ID is added, Outlook & Microsoft 365 connect here with one click.",
+                      });
+                      return;
+                    }
+                    window.location.href = "/api/auth/google?provider=microsoft";
+                  }}
+                  style={{
+                    textAlign: "left",
+                    padding: "15px 16px",
+                    borderRadius: 13,
+                    border: "1px solid var(--line)",
+                    background: "var(--surface-muted)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 14,
+                    cursor: "pointer",
+                    opacity: microsoftOAuthReady ? 1 : 0.86,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                    <span
+                      style={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: 10,
+                        background: "var(--surface)",
+                        border: "1px solid var(--line)",
+                        color: "var(--ink)",
+                        display: "grid",
+                        placeItems: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Building2 size={18} />
+                    </span>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: "0.93rem", color: "var(--ink)" }}>
+                          Microsoft Outlook &amp; Microsoft 365
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: "0.68rem",
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            border: "1px solid var(--line)",
+                            background: "var(--surface)",
+                            color: "var(--muted)",
+                          }}
+                        >
+                          {microsoftOAuthReady ? "1-Click Sign-In" : "Setup Pending"}
+                        </span>
+                      </div>
+                      <span style={{ display: "block", marginTop: 3, fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.45 }}>
+                        Personal <strong>@outlook.com</strong> / <strong>@hotmail.com</strong> or corporate <strong>Microsoft 365</strong> work domains.
+                      </span>
+                    </div>
+                  </div>
+                  <ArrowRight size={16} style={{ color: "var(--muted)", flexShrink: 0 }} />
+                </button>
+
+                {/* Method 3: Business Hosting & Webmail (Hostinger, Zoho, Yahoo, GoDaddy, Custom Company Domain) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImapFeedback(null);
+                    setConnectModalStep("imap");
+                  }}
+                  style={{
+                    textAlign: "left",
+                    padding: "15px 16px",
+                    borderRadius: 13,
+                    border: "1.5px solid var(--priority-line)",
+                    background: "var(--priority-surface)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 14,
+                    cursor: "pointer",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                    <span
+                      style={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: 10,
+                        background: "var(--surface)",
+                        color: "var(--brand-plum)",
+                        display: "grid",
+                        placeItems: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Globe size={18} />
+                    </span>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: "0.93rem", color: "var(--ink)" }}>
+                          Hostinger, Zoho, Yahoo &amp; Company Mail
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: "0.68rem",
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            background: "var(--surface)",
+                            color: "var(--brand-plum)",
+                          }}
+                        >
+                          Custom Domains Ready
+                        </span>
+                      </div>
+                      <span style={{ display: "block", marginTop: 3, fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.45 }}>
+                        Connect <strong>hr@</strong>, <strong>info@</strong>, or business emails hosted on <strong>Hostinger</strong>, <strong>Zoho Mail</strong>, <strong>Yahoo</strong>, <strong>GoDaddy</strong>, or cPanel.
+                      </span>
+                    </div>
+                  </div>
+                  <ArrowRight size={16} style={{ color: "var(--brand-plum)", flexShrink: 0 }} />
+                </button>
+
+                {imapFeedback && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      fontSize: "0.79rem",
+                      background: "var(--surface-muted)",
+                      border: "1px solid var(--line)",
+                      color: "var(--ink)",
+                    }}
+                  >
+                    {imapFeedback.text}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    paddingTop: 4,
+                    fontSize: "0.75rem",
+                    color: "var(--muted)",
+                  }}
+                >
+                  <ShieldCheck size={15} style={{ color: "var(--brand-plum)", flexShrink: 0 }} />
+                  <span>Read-only access — Strike never sends, deletes, or modifies emails in your inbox.</span>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleConnectImapSubmit(e)} style={{ display: "flex", flexDirection: "column", gap: 13 }}>
+                {/* Provider Quick-Select Pills */}
+                <div>
+                  <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 700, color: "var(--ink)", marginBottom: 6 }}>
+                    Select Email Host
+                  </label>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {(Object.keys(IMAP_PRESETS) as ImapPresetKey[]).map((key) => {
+                      const active = imapPreset === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => handleSelectImapPreset(key)}
+                          style={{
+                            padding: "6px 12px",
+                            borderRadius: 999,
+                            fontSize: "0.77rem",
+                            fontWeight: 700,
+                            border: active ? "1.5px solid var(--brand-plum)" : "1px solid var(--line)",
+                            background: active ? "var(--priority-surface)" : "var(--surface-muted)",
+                            color: active ? "var(--brand-plum)" : "var(--ink)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {IMAP_PRESETS[key].shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Provider-Specific Helper Tip */}
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    background: "var(--surface-muted)",
+                    border: "1px solid var(--line)",
+                    fontSize: "0.77rem",
+                    color: "var(--muted)",
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {IMAP_PRESETS[imapPreset].hint}
+                </div>
+
+                {/* Email Address */}
+                <div>
+                  <label htmlFor="imap-email-input" style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "var(--ink)", marginBottom: 5 }}>
+                    Email Address
+                  </label>
+                  <input
+                    id="imap-email-input"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder={imapPreset === "yahoo" ? "you@yahoo.com" : "hr@yourcompany.com"}
+                    value={imapEmail}
+                    onChange={(e) => setImapEmail(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      border: "1px solid var(--line)",
+                      background: "var(--surface)",
+                      color: "var(--ink)",
+                      fontSize: "0.86rem",
+                    }}
+                  />
+                </div>
+
+                {/* Password / App Password */}
+                <div>
+                  <label htmlFor="imap-password-input" style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "var(--ink)", marginBottom: 5 }}>
+                    {imapPreset === "yahoo" ? "Yahoo App Password (16 letters)" : "Mailbox Password / App Password"}
+                  </label>
+                  <div style={{ position: "relative" }}>
+                    <input
+                      id="imap-password-input"
+                      type={showImapPassword ? "text" : "password"}
+                      required
+                      autoComplete="current-password"
+                      placeholder="Enter mailbox password or app password"
+                      value={imapPassword}
+                      onChange={(e) => setImapPassword(e.target.value)}
+                      style={{
+                        width: "100%",
+                        padding: "10px 38px 10px 12px",
+                        borderRadius: 10,
+                        border: "1px solid var(--line)",
+                        background: "var(--surface)",
+                        color: "var(--ink)",
+                        fontSize: "0.86rem",
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowImapPassword((v) => !v)}
+                      aria-label={showImapPassword ? "Hide password" : "Show password"}
+                      style={{
+                        position: "absolute",
+                        right: 8,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        border: 0,
+                        background: "transparent",
+                        color: "var(--muted)",
+                        padding: 4,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {showImapPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Collapsible Server Details (auto-filled for Hostinger/Zoho/Yahoo/GoDaddy, expanded for Custom) */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedImap((v) => !v)}
+                    style={{
+                      border: 0,
+                      background: "transparent",
+                      padding: 0,
+                      fontSize: "0.76rem",
+                      fontWeight: 650,
+                      color: "var(--muted)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Server size={13} />
+                    <span>
+                      Server settings {imapHost ? `(${imapHost}:${imapPort})` : "(Required for custom host)"}
+                    </span>
+                    <ChevronDown
+                      size={13}
+                      style={{
+                        transform: showAdvancedImap ? "rotate(180deg)" : "none",
+                        transition: "transform 0.15s ease",
+                      }}
+                    />
+                  </button>
+
+                  {showAdvancedImap && (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: 10, marginTop: 8 }}>
+                      <div>
+                        <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", marginBottom: 4 }}>
+                          Incoming Mail Server (IMAP)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="imap.yourcompany.com"
+                          value={imapHost}
+                          onChange={(e) => setImapHost(e.target.value)}
+                          style={{
+                            width: "100%",
+                            padding: "8px 10px",
+                            borderRadius: 9,
+                            border: "1px solid var(--line)",
+                            background: "var(--surface)",
+                            color: "var(--ink)",
+                            fontSize: "0.82rem",
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", marginBottom: 4 }}>
+                          SSL Port
+                        </label>
+                        <input
+                          type="number"
+                          value={imapPort}
+                          onChange={(e) => setImapPort(e.target.value)}
+                          style={{
+                            width: "100%",
+                            padding: "8px 10px",
+                            borderRadius: 9,
+                            border: "1px solid var(--line)",
+                            background: "var(--surface)",
+                            color: "var(--ink)",
+                            fontSize: "0.82rem",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {imapFeedback && (
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 10,
+                      fontSize: "0.8rem",
+                      fontWeight: 600,
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 8,
+                      background: imapFeedback.kind === "ok" ? "var(--priority-surface)" : "rgba(194, 84, 74, 0.12)",
+                      border: `1px solid ${imapFeedback.kind === "ok" ? "var(--priority-line)" : "rgba(194, 84, 74, 0.35)"}`,
+                      color: imapFeedback.kind === "ok" ? "var(--ink)" : "#b83b31",
+                    }}
+                  >
+                    {imapFeedback.kind === "ok" ? (
+                      <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                    ) : (
+                      <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                    )}
+                    <span>{imapFeedback.text}</span>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, paddingTop: 4, flexWrap: "wrap" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.74rem", color: "var(--muted)" }}>
+                    <Lock size={13} /> Encrypted with 256-bit security
+                  </span>
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={imapSubmitting}
+                    style={{
+                      padding: "10px 18px",
+                      borderRadius: 10,
+                      fontSize: "0.85rem",
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 7,
+                    }}
+                  >
+                    <Plus size={15} />
+                    <span>{imapSubmitting ? "Verifying & Syncing…" : "Verify & Connect Mailbox"}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Celebratory 7-Day Free Trial Claimed Popup (Sparkles Bursting from Top, Left & Right) */}
+      <AnimatePresence>
+        {isTrialCelebrationOpen && (
+          <motion.div
+            key="trial-celebration-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trial-celebration-title"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22 }}
+            onClick={() => setIsTrialCelebrationOpen(false)}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 110,
+              background: "rgba(14, 20, 16, 0.64)",
+              backdropFilter: "blur(6px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 20,
+              overflow: "hidden",
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                position: "relative",
+                width: "100%",
+                maxWidth: 460,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {/* Vector Sparkles Bursting from Top, Left & Right Edges */}
+              <div
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  top: "50%",
+                  width: 0,
+                  height: 0,
+                  pointerEvents: "none",
+                  zIndex: 2,
+                }}
+              >
+                {TRIAL_SPARKLE_PARTICLES.map((p) => (
+                  <motion.div
+                    key={p.id}
+                    initial={{
+                      x: p.startX * 0.45,
+                      y: p.startY * 0.45,
+                      scale: 0,
+                      opacity: 0,
+                      rotate: 0,
+                    }}
+                    animate={{
+                      x: [p.startX * 0.55, p.endX, p.endX * 1.06],
+                      y: [p.startY * 0.55, p.endY, p.endY + 18],
+                      scale: [0, 1.25, 0.9, 0],
+                      opacity: [0, 1, 0.92, 0],
+                      rotate: [0, p.rotate, p.rotate * 1.35],
+                    }}
+                    transition={{
+                      duration: 1.55,
+                      delay: p.delay,
+                      repeat: 1,
+                      repeatDelay: 0.35,
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                    style={{
+                      position: "absolute",
+                      width: p.size,
+                      height: p.size,
+                      marginLeft: -p.size / 2,
+                      marginTop: -p.size / 2,
+                      color: p.color,
+                      filter: `drop-shadow(0 0 8px ${p.color})`,
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" width={p.size} height={p.size} fill="currentColor">
+                      <path d="M12 0L14.9 9.1L24 12L14.9 14.9L12 24L9.1 14.9L0 12L9.1 9.1Z" />
+                    </svg>
+                  </motion.div>
+                ))}
+              </div>
+
+              {/* Celebration Card */}
+              <motion.div
+                initial={{ scale: 0.86, y: 18, opacity: 0 }}
+                animate={{ scale: 1, y: 0, opacity: 1 }}
+                exit={{ scale: 0.92, y: 10, opacity: 0 }}
+                transition={{ type: "spring", stiffness: 340, damping: 24 }}
+                style={{
+                  position: "relative",
+                  zIndex: 1,
+                  width: "100%",
+                  background: "var(--surface)",
+                  border: "2px solid #d6f58a",
+                  borderRadius: 22,
+                  padding: "28px 24px 24px",
+                  textAlign: "center",
+                  boxShadow: "0 28px 70px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(214, 245, 138, 0.22)",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 14,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setIsTrialCelebrationOpen(false)}
+                  aria-label="Close celebration dialog"
+                  style={{
+                    position: "absolute",
+                    top: 14,
+                    right: 14,
+                    border: 0,
+                    background: "transparent",
+                    color: "var(--muted)",
+                    padding: 4,
+                    cursor: "pointer",
+                  }}
+                >
+                  <X size={17} />
+                </button>
+
+                {/* Animated Sparkle Crest */}
+                <motion.div
+                  animate={{ rotate: [0, -7, 7, -4, 0], scale: [1, 1.08, 1] }}
+                  transition={{ duration: 1.4, ease: "easeInOut" }}
+                  style={{
+                    width: 60,
+                    height: 60,
+                    borderRadius: 18,
+                    background: "#1e2821",
+                    color: "#d6f58a",
+                    border: "2px solid #d6f58a",
+                    display: "grid",
+                    placeItems: "center",
+                    boxShadow: "0 12px 28px rgba(30, 40, 33, 0.25)",
+                  }}
+                >
+                  <Sparkles size={28} />
+                </motion.div>
+
+                <span
+                  style={{
+                    fontSize: "0.7rem",
+                    fontWeight: 800,
+                    letterSpacing: "0.08em",
+                    textTransform: "uppercase",
+                    padding: "4px 12px",
+                    borderRadius: 999,
+                    background: "var(--priority-surface)",
+                    color: "var(--brand-plum)",
+                    border: "1px solid var(--priority-line)",
+                  }}
+                >
+                  7-Day Free Trial Activated
+                </span>
+
+                <h2
+                  id="trial-celebration-title"
+                  style={{
+                    margin: 0,
+                    fontSize: "1.28rem",
+                    fontWeight: 800,
+                    lineHeight: 1.3,
+                    letterSpacing: "-0.02em",
+                    color: "var(--ink)",
+                  }}
+                >
+                  Yay! You have successfully claimed a 7-day free trial to the Strike app.
+                </h2>
+
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: "0.86rem",
+                    lineHeight: 1.55,
+                    color: "var(--muted)",
+                    maxWidth: 380,
+                  }}
+                >
+                  {celebratedMailbox ? (
+                    <>
+                      Your mailbox <strong style={{ color: "var(--ink)" }}>{celebratedMailbox}</strong> is now connected. Strike will skip spam and deliver short summaries of important emails straight to your WhatsApp.
+                    </>
+                  ) : (
+                    "Your mailbox is now connected. Strike will skip spam and deliver short summaries of important emails straight to your WhatsApp."
+                  )}
+                </p>
+
+                {/* Unlocked Trial Perks Strip */}
+                <div
+                  style={{
+                    width: "100%",
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                    gap: 7,
+                    padding: "4px 0",
+                  }}
+                >
+                  {["7 Full Days Free", "Up to 5 Mailboxes", "Short WhatsApp Summaries"].map((perk) => (
+                    <span
+                      key={perk}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "5px 10px",
+                        borderRadius: 999,
+                        background: "var(--surface-muted)",
+                        border: "1px solid var(--line)",
+                        fontSize: "0.74rem",
+                        fontWeight: 650,
+                        color: "var(--ink)",
+                      }}
+                    >
+                      <CheckCircle2 size={13} style={{ color: "var(--brand-plum)" }} />
+                      {perk}
+                    </span>
+                  ))}
+                </div>
+
+                {/* Next Step Buttons */}
+                <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+                  {!currentUserSettings?.whatsapp_destination ? (
+                    <>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={() => {
+                          setIsTrialCelebrationOpen(false);
+                          startSpotlightStep("whatsapp_number");
+                        }}
+                        style={{
+                          width: "100%",
+                          padding: "11px 18px",
+                          borderRadius: 11,
+                          fontSize: "0.88rem",
+                          fontWeight: 750,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <MessageCircle size={16} />
+                        <span>Add WhatsApp Number Next</span>
+                        <ArrowRight size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsTrialCelebrationOpen(false)}
+                        style={{
+                          border: 0,
+                          background: "transparent",
+                          color: "var(--muted)",
+                          fontSize: "0.8rem",
+                          fontWeight: 650,
+                          padding: "6px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Explore Dashboard First
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={() => setIsTrialCelebrationOpen(false)}
+                      style={{
+                        width: "100%",
+                        padding: "11px 18px",
+                        borderRadius: 11,
+                        fontSize: "0.88rem",
+                        fontWeight: 750,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <span>Start Exploring Strike</span>
+                      <ArrowRight size={15} />
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Option B: 2-Step Interactive Spotlight Tour (Clean Grayed-Out Backdrop, NO Blur, Looping Hand Cursor) */}
+      {spotlightStep && spotlightRect && !isConnectModalOpen && !isTrialCelebrationOpen && (() => {
+        const cardWidth = Math.min(340, viewportSize.width - 28);
+        const spaceBelow = viewportSize.height - (spotlightRect.top + spotlightRect.height);
+        const placeBelow = spaceBelow >= 175;
+        const cardTop = placeBelow
+          ? spotlightRect.top + spotlightRect.height + 16
+          : Math.max(14, spotlightRect.top - 168);
+        const cardLeft = Math.max(
+          14,
+          Math.min(
+            spotlightRect.left + spotlightRect.width / 2 - cardWidth / 2,
+            viewportSize.width - cardWidth - 14,
+          ),
+        );
+        const isStepOne = spotlightStep === "connect_mail";
+        const overlayBg = "rgba(18, 22, 20, 0.72)";
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="false"
+            aria-label="Quick setup guide"
+            style={{ position: "fixed", inset: 0, zIndex: 105, pointerEvents: "none" }}
+          >
+            {/* 4 Cleanly Grayed-Out Edge Panels (NO blur — keeps the spotlight cutout 100% sharp & natively clickable) */}
+            <div style={{ position: "fixed", top: 0, left: 0, right: 0, height: spotlightRect.top, background: overlayBg, pointerEvents: "auto" }} />
+            <div style={{ position: "fixed", top: spotlightRect.top + spotlightRect.height, left: 0, right: 0, bottom: 0, background: overlayBg, pointerEvents: "auto" }} />
+            <div style={{ position: "fixed", top: spotlightRect.top, left: 0, width: spotlightRect.left, height: spotlightRect.height, background: overlayBg, pointerEvents: "auto" }} />
+            <div style={{ position: "fixed", top: spotlightRect.top, left: spotlightRect.left + spotlightRect.width, right: 0, height: spotlightRect.height, background: overlayBg, pointerEvents: "auto" }} />
+
+            {/* Glowing Cutout Frame around the Highlighted Section */}
+            <motion.div
+              animate={{ boxShadow: ["0 0 0 2.5px #d6f58a, 0 0 0 6px rgba(214,245,138,0.22)", "0 0 0 3px #d6f58a, 0 0 0 12px rgba(214,245,138,0.06)", "0 0 0 2.5px #d6f58a, 0 0 0 6px rgba(214,245,138,0.22)"] }}
+              transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+              style={{
+                position: "fixed",
+                top: spotlightRect.top,
+                left: spotlightRect.left,
+                width: spotlightRect.width,
+                height: spotlightRect.height,
+                borderRadius: 14,
+                pointerEvents: "none",
+              }}
+            />
+
+            {/* Looping Imaginary Hand Cursor Gliding & Clicking Over the Highlighted Target */}
+            <div
+              aria-hidden="true"
+              style={{
+                position: "fixed",
+                top: spotlightRect.top + Math.min(spotlightRect.height * 0.62, 68),
+                left: spotlightRect.left + spotlightRect.width * 0.56,
+                pointerEvents: "none",
+                zIndex: 107,
+              }}
+            >
+              {/* Soft Click Ripple Under Fingertip */}
+              <motion.div
+                animate={{ scale: [0.3, 0.3, 1.75, 2.1], opacity: [0, 0, 0.75, 0] }}
+                transition={{ duration: 2.1, repeat: Infinity, times: [0, 0.48, 0.66, 0.92], ease: "easeOut" }}
+                style={{
+                  position: "absolute",
+                  top: -12,
+                  left: -12,
+                  width: 24,
+                  height: 24,
+                  borderRadius: "50%",
+                  border: "2.5px solid #d6f58a",
+                }}
+              />
+              {/* Crisp Vector Hand Pointer Icon */}
+              <motion.div
+                animate={{
+                  x: [34, 0, 0, 0, 34],
+                  y: [30, 0, 2, 0, 30],
+                  scale: [1, 1, 0.86, 1, 1],
+                }}
+                transition={{
+                  duration: 2.1,
+                  repeat: Infinity,
+                  times: [0, 0.42, 0.54, 0.72, 1],
+                  ease: "easeInOut",
+                }}
+                style={{
+                  filter: "drop-shadow(0 6px 14px rgba(0, 0, 0, 0.48))",
+                  transformOrigin: "top left",
+                }}
+              >
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path
+                    d="M9 11V4.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v2.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1.5a6 6 0 0 1-5.1-2.85L5.2 14.3a1.5 1.5 0 0 1 2.4-1.8L9 14"
+                    fill="#ffffff"
+                    stroke="#1e2821"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </motion.div>
+            </div>
+
+            {/* Compact Floating Step Card */}
+            <motion.div
+              key={spotlightStep}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2 }}
+              style={{
+                position: "fixed",
+                top: cardTop,
+                left: cardLeft,
+                width: cardWidth,
+                background: "var(--surface)",
+                border: "1.5px solid #d6f58a",
+                borderRadius: 15,
+                padding: "16px 18px",
+                boxShadow: "0 20px 50px rgba(0, 0, 0, 0.35)",
+                pointerEvents: "auto",
+                zIndex: 108,
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span
+                  style={{
+                    fontSize: "0.68rem",
+                    fontWeight: 800,
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    padding: "3px 9px",
+                    borderRadius: 999,
+                    background: "#1e2821",
+                    color: "#d6f58a",
+                  }}
+                >
+                  {isStepOne ? "Step 1 of 2" : "Step 2 of 2"}
+                </span>
+                <button
+                  type="button"
+                  onClick={dismissSpotlightTour}
+                  style={{
+                    border: 0,
+                    background: "transparent",
+                    color: "var(--muted)",
+                    fontSize: "0.75rem",
+                    fontWeight: 650,
+                    cursor: "pointer",
+                    padding: "2px 4px",
+                  }}
+                >
+                  Skip Tutorial
+                </button>
+              </div>
+
+              <strong style={{ fontSize: "0.96rem", color: "var(--ink)" }}>
+                {isStepOne ? "Click here to connect your mailbox" : "Add your WhatsApp number"}
+              </strong>
+              <p style={{ margin: 0, fontSize: "0.81rem", color: "var(--muted)", lineHeight: 1.5 }}>
+                {isStepOne
+                  ? "Link your Gmail, Outlook, or company email (hr@, info@) to activate your 7-day free trial."
+                  : "Enter your WhatsApp number and tap Save Preferences so Strike can send you short summaries of important emails."}
+              </p>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 4 }}>
+                {isStepOne ? (
+                  <>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => startSpotlightStep("whatsapp_number")}
+                      style={{ padding: "6px 12px", borderRadius: 8, fontSize: "0.77rem", fontWeight: 650 }}
+                    >
+                      Next Step
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={handleConnectGmail}
+                      style={{ padding: "6px 13px", borderRadius: 8, fontSize: "0.77rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 5 }}
+                    >
+                      <Plus size={13} /> Connect Mail
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={dismissSpotlightTour}
+                    style={{ padding: "6px 14px", borderRadius: 8, fontSize: "0.78rem", fontWeight: 700 }}
+                  >
+                    Got It
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        );
+      })()}
 
       {/* Sign Out Confirmation Modal */}
       <ConfirmModal

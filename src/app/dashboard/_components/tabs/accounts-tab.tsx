@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { ConnectedAccount, EmailMessage } from "../dashboard-shell";
 import { ConfirmModal } from "../confirm-modal";
+import { resolve_account_provider_label } from "@/shared/labels";
 
 type AccountsTabProps = {
   accounts: ConnectedAccount[];
@@ -60,7 +61,7 @@ export function AccountsTab({
 
   async function handleSync(accountId?: string) {
     setSyncingId(accountId || "all");
-    setStatusMessage("Syncing your Gmail inbox…");
+    setStatusMessage("Syncing your inbox…");
     try {
       const res = await fetch("/api/accounts/sync", {
         method: "POST",
@@ -115,7 +116,7 @@ export function AccountsTab({
             Connected Mailboxes
           </h1>
           <p style={{ margin: "3px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>
-            Connect multiple Gmail accounts and monitor them all from one WhatsApp chat.
+            Connect Gmail, Microsoft 365, Hostinger, Zoho, Yahoo, or any company email and monitor them all from one WhatsApp chat.
           </p>
         </div>
 
@@ -139,7 +140,7 @@ export function AccountsTab({
             style={{ padding: "8px 16px", borderRadius: 9, fontSize: "0.82rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6 }}
           >
             <Plus size={15} />
-            <span>Connect Gmail</span>
+            <span>Connect Mailbox</span>
           </button>
         </div>
       </div>
@@ -189,9 +190,9 @@ export function AccountsTab({
       {accounts.length === 0 ? (
         <div style={{ padding: "48px 24px", borderRadius: 14, border: "1px solid var(--line)", background: "var(--surface)", textAlign: "center" }}>
           <Mail size={34} style={{ color: "var(--muted)", marginBottom: 10 }} />
-          <h2 style={{ margin: "0 0 6px", fontSize: "1.08rem", color: "var(--ink)" }}>No Gmail accounts connected yet</h2>
-          <p style={{ margin: "0 auto 18px", maxWidth: 420, fontSize: "0.86rem", color: "var(--muted)", lineHeight: 1.5 }}>
-            Connect your first Gmail account in under 60 seconds to start receiving clean summaries on WhatsApp.
+          <h2 style={{ margin: "0 0 6px", fontSize: "1.08rem", color: "var(--ink)" }}>No mailboxes connected yet</h2>
+          <p style={{ margin: "0 auto 18px", maxWidth: 460, fontSize: "0.86rem", color: "var(--muted)", lineHeight: 1.5 }}>
+            Connect Gmail, Microsoft 365, Hostinger, Zoho, Yahoo, or your company email (`hr@`, `info@`) in under 60 seconds to receive short summaries on WhatsApp.
           </p>
           <button
             type="button"
@@ -199,7 +200,7 @@ export function AccountsTab({
             onClick={onConnectGmail}
             style={{ padding: "9px 18px", borderRadius: 9, fontSize: "0.86rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6 }}
           >
-            <Plus size={15} /> Connect Gmail
+            <Plus size={15} /> Connect Mailbox
           </button>
         </div>
       ) : (
@@ -240,22 +241,36 @@ export function AccountsTab({
                     <strong style={{ display: "block", fontSize: "0.94rem", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {account.email_address}
                     </strong>
-                    <span
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 5,
-                        marginTop: 4,
-                        fontSize: "0.72rem",
-                        fontWeight: 700,
-                        padding: "2px 9px",
-                        borderRadius: 999,
-                        background: meta.tone === "ok" ? "var(--tint-rose-bg)" : meta.tone === "warn" ? "var(--tint-peach-bg)" : "rgba(194, 84, 74, 0.14)",
-                        color: meta.tone === "ok" ? "var(--success)" : meta.tone === "warn" ? "var(--warning)" : "#b83b31",
-                      }}
-                    >
-                      <StatusIcon size={12} /> {meta.label}
-                    </span>
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 4 }}>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                          fontSize: "0.72rem",
+                          fontWeight: 700,
+                          padding: "2px 9px",
+                          borderRadius: 999,
+                          background: meta.tone === "ok" ? "var(--tint-rose-bg)" : meta.tone === "warn" ? "var(--tint-peach-bg)" : "rgba(194, 84, 74, 0.14)",
+                          color: meta.tone === "ok" ? "var(--success)" : meta.tone === "warn" ? "var(--warning)" : "#b83b31",
+                        }}
+                      >
+                        <StatusIcon size={12} /> {meta.label}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "0.7rem",
+                          fontWeight: 650,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          border: "1px solid var(--line)",
+                          background: "var(--surface-muted)",
+                          color: "var(--muted)",
+                        }}
+                      >
+                        {resolve_account_provider_label(account)}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -305,7 +320,7 @@ export function AccountsTab({
       {accountToDisconnect && (
         <ConfirmModal
           isOpen={Boolean(accountToDisconnect)}
-          title="Disconnect Gmail mailbox?"
+          title="Disconnect mailbox?"
           description={`Stop syncing new emails from ${accountToDisconnect.email}? You can reconnect it anytime.`}
           confirmLabel="Disconnect"
           cancelLabel="Cancel"

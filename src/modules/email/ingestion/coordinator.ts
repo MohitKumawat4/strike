@@ -4,6 +4,11 @@ import type { gmail_v1 } from "googleapis";
 import { getPipelineControls, afterResume } from "@/common/pipeline-controls";
 import { createGmailGateway } from "../providers/gmail/gmail.client";
 import { isGmailNotFound } from "../providers/gmail/gmail.errors";
+import {
+    fetch_imap_messages_page,
+    fetch_outlook_messages_page,
+    resolve_account_provider,
+} from "../providers/email-provider";
 import { decodeHtmlEntities, extractCleanEmailContent } from "./email-content";
 import { logLayerError } from "@/common/logging/layer-logger";
 export async function requestMailboxSync(db: SupabaseClient, accountId: string) {
@@ -108,12 +113,14 @@ export async function runMailboxSyncPage(db: SupabaseClient, userId?: string, ac
     let account: {
         id: string;
         user_id: string;
+        provider: string;
+        granted_scopes: string[] | null;
         email_address: string;
         encrypted_refresh_token: string;
         history_id: string | null;
     } | undefined;
     try {
-        const accountResult = await db.from("email_accounts").select("id,user_id,email_address,encrypted_refresh_token,history_id").eq("id", job.account_id).single();
+        const accountResult = await db.from("email_accounts").select("id,user_id,provider,granted_scopes,email_address,encrypted_refresh_token,history_id").eq("id", job.account_id).single();
         if (accountResult.error)
             throw accountResult.error;
         account = accountResult.data;
@@ -127,6 +134,77 @@ export async function runMailboxSyncPage(db: SupabaseClient, userId?: string, ac
             await db.from("mailbox_sync_jobs").update({ status: "idle", lease_owner: null, lease_expires_at: null }).eq("account_id", account.id).eq("lease_owner", owner).throwOnError();
             return { processed: 0, paused: true };
         }
+
+        const providerKind = resolve_account_provider(account);
+
+        // ══════ PROVIDER 1: Microsoft 365 & Outlook (Graph Mail API) ══════
+        if (providerKind === "outlook") {
+            const outlookBatch = await fetch_outlook_messages_page({
+                encryptedRefreshToken: account.encrypted_refresh_token,
+                cursorIso: account.history_id,
+                maxMessages: INITIAL_SYNC_MAX_MESSAGES,
+            });
+            if (outlookBatch.rotatedEncryptedRefreshToken) {
+                await db
+                    .from("email_accounts")
+                    .update({
+                        encrypted_refresh_token: outlookBatch.rotatedEncryptedRefreshToken,
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq("id", account.id);
+            }
+            const messages = outlookBatch.messages.filter((m) =>
+                afterResume(m.received_at, prefs.receive_after)
+            );
+            const progress = {
+                mode: "initial",
+                page_token: null,
+                baseline: null,
+                start_history_id: null,
+                checkpoint: outlookBatch.checkpoint,
+                done: true,
+            };
+            const { error: commitError } = await db.rpc("strike_commit_sync_page", {
+                p_account: account.id,
+                p_owner: owner,
+                p_messages: messages,
+                p_progress: progress,
+            });
+            if (commitError)
+                throw commitError;
+            return { processed: messages.length, missing: 0 };
+        }
+
+        // ══════ PROVIDER 2: Business Hosting & Webmail via TLS IMAP (Hostinger, Zoho, Yahoo, Custom Domain) ══════
+        if (providerKind === "imap") {
+            const imapBatch = await fetch_imap_messages_page({
+                encryptedCredentials: account.encrypted_refresh_token,
+                lastUidCursor: account.history_id,
+                maxMessages: INITIAL_SYNC_MAX_MESSAGES,
+            });
+            const messages = imapBatch.messages.filter((m) =>
+                afterResume(m.received_at, prefs.receive_after)
+            );
+            const progress = {
+                mode: "initial",
+                page_token: null,
+                baseline: null,
+                start_history_id: null,
+                checkpoint: imapBatch.checkpoint,
+                done: true,
+            };
+            const { error: commitError } = await db.rpc("strike_commit_sync_page", {
+                p_account: account.id,
+                p_owner: owner,
+                p_messages: messages,
+                p_progress: progress,
+            });
+            if (commitError)
+                throw commitError;
+            return { processed: messages.length, missing: 0 };
+        }
+
+        // ══════ PROVIDER 3: Google Gmail & Google Workspace ══════
         const gmail = createGmailGateway(account.encrypted_refresh_token);
         const profile = (await gmail.getProfile()).data;
         if (profile.emailAddress?.toLowerCase() !== account.email_address.toLowerCase())

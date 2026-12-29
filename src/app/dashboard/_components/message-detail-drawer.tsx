@@ -17,7 +17,7 @@ import {
   decode_html_entities,
   extract_readable_email_body,
 } from "@/shared/email-sanitizer";
-import { get_category_label } from "@/shared/labels";
+import { build_webmail_open_url, get_category_label } from "@/shared/labels";
 
 type MessageDetailDrawerProps = {
   message: EmailMessage | null;
@@ -105,32 +105,40 @@ export function MessageDetailDrawer({
             <h2>{cleanSubject}</h2>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
-            <a
-              href={
-                message.provider_message_id
-                  ? `https://mail.google.com/mail/u/0/#all/${message.thread_id || message.provider_message_id}`
-                  : `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(message.subject || "")}`
-              }
-              target="_blank"
-              rel="noopener noreferrer"
-              className="primary-button"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "5px",
-                fontSize: "12px",
-                fontWeight: 600,
-                height: "32px",
-                padding: "0 12px",
-                borderRadius: "8px",
-                textDecoration: "none",
-              }}
-              title="Open full thread in Google Mail"
-            >
-              <Mail size={13} />
-              <span>Open in Gmail</span>
-              <ArrowUpRight size={13} />
-            </a>
+            {(() => {
+              const openTarget = build_webmail_open_url({
+                providerMessageId: message.provider_message_id,
+                threadId: message.thread_id,
+                mailboxEmail: connectedAccount?.email_address,
+                provider: connectedAccount?.provider,
+                grantedScopes: connectedAccount?.granted_scopes,
+                subject: message.subject,
+              });
+              if (!openTarget) return null;
+              return (
+                <a
+                  href={openTarget.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="primary-button"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    height: "32px",
+                    padding: "0 12px",
+                    borderRadius: "8px",
+                    textDecoration: "none",
+                  }}
+                >
+                  <Mail size={13} />
+                  <span>{openTarget.label}</span>
+                  <ArrowUpRight size={13} />
+                </a>
+              );
+            })()}
             <button
               aria-label="Close drawer"
               className="icon-button drawer-close-btn"

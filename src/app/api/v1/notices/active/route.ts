@@ -6,7 +6,57 @@
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { createSupabaseAdminClient } from "@/database/supabase/server";
+
+const landingFeedbackSchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address.").max(160),
+  rating: z.number().int().min(1).max(5),
+  sentiment: z.enum(["good", "fine", "bad"]),
+  tags: z.array(z.string().trim().max(80)).max(8).optional().default([]),
+  message: z.string().trim().max(1500).optional().default(""),
+});
+
+export async function POST(request: Request) {
+  try {
+    const parsed = landingFeedbackSchema.safeParse(await request.json().catch(() => ({})));
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Please complete the feedback fields." },
+        { status: 400 },
+      );
+    }
+
+    const db = createSupabaseAdminClient();
+    const { email, rating, sentiment, tags, message } = parsed.data;
+
+    // Persist directly into audit_logs so Super Admin / Admin can review all submissions immediately
+    const { error } = await db.from("audit_logs").insert({
+      actor_email: email.toLowerCase(),
+      actor_role: "visitor",
+      action: "LANDING_FEEDBACK_SUBMITTED",
+      target_type: "feedback",
+      metadata: {
+        rating,
+        sentiment,
+        tags,
+        message: message || tags.join(" · ") || `${sentiment.toUpperCase()} (${rating}/5)`,
+        submitted_at: new Date().toISOString(),
+      },
+    });
+
+    if (error) {
+      return NextResponse.json({ error: "Could not save your feedback right now." }, { status: 500 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: "Thank you for sharing your feedback with Strike!",
+    });
+  } catch {
+    return NextResponse.json({ error: "Could not save your feedback right now." }, { status: 500 });
+  }
+}
 
 export async function GET() {
   try {

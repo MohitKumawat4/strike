@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, MotionConfig, motion, useMotionValue, useMotionValueEvent, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
-import { ArrowDown, ArrowDownLeft, ArrowUpRight, AudioLines, Check, CheckCheck, Fingerprint, Loader2, LockKeyhole, Mail, Menu, MessageCircle, Minus, Plus, Radio, ShieldCheck, SlidersHorizontal, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowDownLeft, ArrowUpRight, AudioLines, Check, CheckCheck, Fingerprint, Loader2, LockKeyhole, Mail, Menu, MessageCircle, Minus, Plus, Radio, Send, ShieldCheck, SlidersHorizontal, Star, ThumbsDown, ThumbsUp, X, Zap } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
 import { isSupabaseConfigured } from "@/config/supabase";
 import LandingDashboard from "./landing-dashboard";
@@ -110,6 +110,347 @@ const faqs = [
   { question: "How is my email data handled?", answer: "Strike uses Google OAuth to connect your account without asking for your Gmail password. Message content is processed to classify and summarize email, including through AI service providers. You can disconnect your account from the dashboard. Our privacy policy explains what is collected, how it is used, and how to request deletion." },
   { question: "Is the dashboard on this page my real inbox?", answer: "It’s an interactive example with fictional emails. Feel free to search, switch views, listen to a sample brief, and mark messages done. To use Strike with your own email, create an account and connect Gmail from your dashboard." },
 ];
+
+const QUICK_FEEDBACK_CHIPS = [
+  "Love the WhatsApp email summaries",
+  "Clean and easy dashboard",
+  "Spam filtering saves me time",
+  "Setup was quick and smooth",
+  "Would love more email providers",
+  "Found a small issue",
+] as const;
+
+const STAR_LABELS: Record<number, string> = {
+  1: "Needs work",
+  2: "Fair",
+  3: "Good",
+  4: "Great",
+  5: "Loved it",
+};
+
+function LandingFeedbackSection({ prefilledEmail }: { prefilledEmail: string | null }) {
+  const [fbEmail, setFbEmail] = useState(prefilledEmail || "");
+  const [rating, setRating] = useState<number>(5);
+  const [hoverRating, setHoverRating] = useState<number>(0);
+  const [sentiment, setSentiment] = useState<"good" | "fine" | "bad">("good");
+  const [selectedChips, setSelectedChips] = useState<string[]>([]);
+  const [description, setDescription] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (prefilledEmail && !fbEmail) {
+      setFbEmail(prefilledEmail);
+    }
+  }, [prefilledEmail, fbEmail]);
+
+  function handle_chip_click(chip: string) {
+    setSelectedChips((prev) => {
+      const exists = prev.includes(chip);
+      const next = exists ? prev.filter((c) => c !== chip) : [...prev, chip];
+      setDescription((curr) => {
+        if (exists) {
+          return curr
+            .replace(new RegExp(`(^|\\n|\\s*•\\s*)${chip.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g"), "")
+            .trim();
+        }
+        return curr.trim() ? `${curr.trim()}\n• ${chip}` : `• ${chip}`;
+      });
+      return next;
+    });
+  }
+
+  async function handle_feedback_submit(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    setStatus(null);
+    try {
+      const res = await fetch("/api/v1/notices/active", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: fbEmail.trim(),
+          rating,
+          sentiment,
+          tags: selectedChips,
+          message: description.trim(),
+        }),
+      });
+      const data = (await res.json()) as { success?: boolean; message?: string; error?: string };
+      if (res.ok && data.success) {
+        setStatus({ kind: "ok", text: data.message || "Thank you! Your feedback has been received." });
+        setDescription("");
+        setSelectedChips([]);
+      } else {
+        setStatus({ kind: "err", text: data.error || "Could not send feedback right now." });
+      }
+    } catch {
+      setStatus({ kind: "err", text: "Network error while sending feedback. Please try again." });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const activeStars = hoverRating || rating;
+
+  return (
+    <section
+      id="feedback"
+      style={{
+        maxWidth: 1120,
+        margin: "0 auto",
+        padding: "56px 24px 20px",
+      }}
+    >
+      <Reveal>
+        <div
+          style={{
+            background: "#ffffff",
+            border: "1px solid rgba(28, 36, 30, 0.12)",
+            borderRadius: 24,
+            padding: "32px clamp(20px, 4vw, 40px)",
+            boxShadow: "0 18px 46px rgba(20, 32, 23, 0.06)",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+            gap: 32,
+            alignItems: "start",
+          }}
+        >
+          {/* Left Copy */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <span className={s.eyebrow}>
+              <span className={s.signalDot} /> SHARE YOUR THOUGHTS
+            </span>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: "clamp(1.65rem, 3vw, 2.25rem)",
+                lineHeight: 1.15,
+                letterSpacing: "-0.03em",
+                color: "#1c241e",
+              }}
+            >
+              Tell us how Strike feels.
+            </h2>
+            <p style={{ margin: 0, fontSize: "0.94rem", lineHeight: 1.6, color: "#556157", maxWidth: 400 }}>
+              Rate your experience in two clicks — tap stars, pick a label, or click quick tags to fill your note instantly.
+            </p>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, fontSize: "0.8rem", color: "#556157" }}>
+              <ShieldCheck size={16} style={{ color: "#3f6212", flexShrink: 0 }} />
+              <span>Your email is only used if you want a reply from the Strike team.</span>
+            </div>
+          </div>
+
+          {/* Right Interactive Form */}
+          <form onSubmit={(e) => void handle_feedback_submit(e)} autoComplete="on" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            {/* 1. 1-Click Browser Autofill Email Input */}
+            <div>
+              <label
+                htmlFor="strike-feedback-email"
+                style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, color: "#1c241e", marginBottom: 6 }}
+              >
+                Your Email (click to autofill)
+              </label>
+              <input
+                id="strike-feedback-email"
+                name="email"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                required
+                placeholder="you@example.com"
+                value={fbEmail}
+                onChange={(e) => setFbEmail(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "11px 14px",
+                  borderRadius: 12,
+                  border: "1px solid rgba(28, 36, 30, 0.18)",
+                  background: "#f8f9f5",
+                  color: "#1c241e",
+                  fontSize: "0.9rem",
+                  outline: "none",
+                }}
+              />
+            </div>
+
+            {/* 2. Star Performance Rating + Good / Fine / Bad Pills */}
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 14 }}>
+              <div>
+                <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#1c241e", marginBottom: 6 }}>
+                  Performance Rating ({activeStars}/5 · {STAR_LABELS[activeStars]})
+                </span>
+                <div style={{ display: "inline-flex", gap: 4 }} onMouseLeave={() => setHoverRating(0)}>
+                  {[1, 2, 3, 4, 5].map((starVal) => {
+                    const filled = starVal <= activeStars;
+                    return (
+                      <button
+                        key={starVal}
+                        type="button"
+                        aria-label={`Rate ${starVal} out of 5 stars`}
+                        onMouseEnter={() => setHoverRating(starVal)}
+                        onClick={() => setRating(starVal)}
+                        style={{
+                          border: 0,
+                          background: "transparent",
+                          padding: 3,
+                          cursor: "pointer",
+                          color: filled ? "#eab308" : "#cbd5c0",
+                          transition: "transform 0.12s ease",
+                        }}
+                      >
+                        <Star size={24} fill={filled ? "#eab308" : "none"} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#1c241e", marginBottom: 6 }}>
+                  Overall Feel
+                </span>
+                <div style={{ display: "inline-flex", gap: 6 }}>
+                  {(
+                    [
+                      { key: "good", label: "Good", icon: ThumbsUp },
+                      { key: "fine", label: "Fine", icon: Check },
+                      { key: "bad", label: "Bad", icon: ThumbsDown },
+                    ] as const
+                  ).map((opt) => {
+                    const active = sentiment === opt.key;
+                    const Icon = opt.icon;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setSentiment(opt.key)}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: 999,
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          border: active ? "1.5px solid #1e2821" : "1px solid rgba(28, 36, 30, 0.16)",
+                          background: active ? "#1e2821" : "#f8f9f5",
+                          color: active ? "#d6f58a" : "#1c241e",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <Icon size={13} />
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Clickable Quick-Fill Description Chips */}
+            <div>
+              <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#1c241e", marginBottom: 7 }}>
+                Tap to quick-fill your feedback
+              </span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {QUICK_FEEDBACK_CHIPS.map((chip) => {
+                  const active = selectedChips.includes(chip);
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => handle_chip_click(chip)}
+                      style={{
+                        padding: "6px 11px",
+                        borderRadius: 999,
+                        fontSize: "0.76rem",
+                        fontWeight: 650,
+                        border: active ? "1.5px solid #3f6212" : "1px solid rgba(28, 36, 30, 0.14)",
+                        background: active ? "#ecfccb" : "#ffffff",
+                        color: active ? "#1e2821" : "#445046",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {active ? "✓ " : "+ "}
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 4. Custom Description Box */}
+            <div>
+              <label
+                htmlFor="strike-feedback-note"
+                style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "#1c241e", marginBottom: 6 }}
+              >
+                Description (optional — or tap chips above)
+              </label>
+              <textarea
+                id="strike-feedback-note"
+                rows={3}
+                placeholder="Write a quick note or tap any tag above to fill automatically…"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "10px 13px",
+                  borderRadius: 12,
+                  border: "1px solid rgba(28, 36, 30, 0.18)",
+                  background: "#f8f9f5",
+                  color: "#1c241e",
+                  fontSize: "0.86rem",
+                  fontFamily: "inherit",
+                  resize: "vertical",
+                }}
+              />
+            </div>
+
+            {status && (
+              <div
+                style={{
+                  padding: "10px 13px",
+                  borderRadius: 10,
+                  fontSize: "0.83rem",
+                  fontWeight: 650,
+                  background: status.kind === "ok" ? "#ecfccb" : "#fee2e2",
+                  color: status.kind === "ok" ? "#1e2821" : "#991b1b",
+                  border: `1px solid ${status.kind === "ok" ? "#bef264" : "#fca5a5"}`,
+                }}
+              >
+                {status.text}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              style={{
+                alignSelf: "flex-start",
+                padding: "11px 22px",
+                borderRadius: 999,
+                border: 0,
+                background: "#1e2821",
+                color: "#d6f58a",
+                fontSize: "0.88rem",
+                fontWeight: 750,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                cursor: submitting ? "wait" : "pointer",
+              }}
+            >
+              <Send size={15} />
+              <span>{submitting ? "Sending…" : "Send Feedback"}</span>
+            </button>
+          </form>
+        </div>
+      </Reveal>
+    </section>
+  );
+}
 
 export default function LandingExperience() {
   const router = useRouter();
@@ -253,6 +594,8 @@ export default function LandingExperience() {
       <section id="privacy" className={s.trustSection}><div className={s.sectionTop}><span className={s.eyebrow}>PERSONAL MEANS PERSONAL.</span><span className={s.sectionIndex}>03 / BUILT ON TRUST</span></div><div className={s.trustGrid}><Reveal><div className={s.trustArt} aria-hidden="true"><div className={s.trustRing} /><div className={s.fingerprint}><Fingerprint size={100} strokeWidth={0.8} /></div><span className={s.trustStamp}><ShieldCheck size={14} /> YOUR INBOX. YOUR CONTROL.</span></div></Reveal><Reveal><h2>Earned access.<br /><span>Never assumed.</span></h2><p>Your email is personal. Connecting it to something new should feel like a decision you understand.</p><div className={s.trustRow}><LockKeyhole size={19} /><div><h3>Your password stays with Google.</h3><p>Connect through Google OAuth. Strike never asks for your Gmail password.</p></div></div><div className={s.trustRow}><SlidersHorizontal size={19} /><div><h3>You set the boundaries.</h3><p>Choose your delivery preferences and disconnect your Gmail account from your dashboard.</p></div></div><div className={s.trustRow}><ShieldCheck size={19} /><div><h3>Clarity about your data, too.</h3><p>Understand what’s processed, which services help deliver your briefs, and how to request deletion.</p></div></div><Link href="/privacy" className={s.privacyLink}>Read our privacy policy<ArrowUpRight size={16} /></Link></Reveal></div></section>
 
       <section id="questions" className={s.faqSection}><Reveal><span className={s.eyebrow}>A LITTLE MORE CLARITY.</span><h2>Good questions.<br /><span>Straight answers.</span></h2><p>Still curious?<br /><a href="mailto:mohitkumawatwork@gmail.com">Say hello <ArrowUpRight size={14} /></a></p></Reveal><div className={s.faqList}>{faqs.map((faq, i) => <div key={faq.question} className={`${s.faqItem} ${openFaq === i ? s.faqOpen : ""}`}><h3><button type="button" aria-expanded={openFaq === i} aria-controls={`faq-answer-${i}`} id={`faq-question-${i}`} onClick={() => setOpenFaq(openFaq === i ? null : i)}><span>{faq.question}</span>{openFaq === i ? <Minus size={18} /> : <Plus size={18} />}</button></h3><div id={`faq-answer-${i}`} role="region" aria-labelledby={`faq-question-${i}`} hidden={openFaq !== i}><p>{faq.answer}</p></div></div>)}</div></section>
+
+      <LandingFeedbackSection prefilledEmail={user_email} />
 
       <section className={s.finalCta}><div className={s.ctaTop}><span className={s.eyebrow}><span className={s.signalDot} /> 7-DAY FREE TRIAL ON SIGNUP.</span><span>PRICING PLANS COMING SOON.</span></div><Reveal><h2>A little less inbox.<br /><span>A little more you.</span></h2><a href={destination} onClick={(e) => handle_navigation(destination, e)} className={`${s.primaryButton} ${is_destination_loading ? s.buttonLoading : ""}`} aria-busy={is_destination_loading} aria-disabled={Boolean(nav_target)}>{is_destination_loading ? <><span>{signedIn ? "Opening your dashboard…" : "Getting started…"}</span><Loader2 size={20} className={s.spinIcon} /></> : <>{signedIn ? "Open your dashboard" : "Start your 7-day free trial"}<ArrowUpRight size={20} /></>}</a><p>Create your account to start your 7-day free trial instantly. <Link href="/pricing" style={{ textDecoration: "underline" }}>See plans</Link>.</p></Reveal><div className={s.ctaOrbit} aria-hidden="true"><StrikeMark /></div></section>
     </main>

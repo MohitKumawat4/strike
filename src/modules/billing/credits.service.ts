@@ -55,35 +55,18 @@ async function emit_milestone_notification_once(
   }
 }
 
-/** Sends a single polite WhatsApp notice when a user exhausts their 7-day trial email allowance. */
-async function send_trial_limit_whatsapp_notice(
+/** Sends a one-time plain-English WhatsApp notice for trial/quota milestones. */
+async function send_milestone_whatsapp_notice(
   db: SupabaseClient,
   user_id: string,
-  allocated_limit: number,
+  body: string,
 ): Promise<void> {
   try {
-    const { data: settings } = await db
-      .from("user_settings")
-      .select("whatsapp_destination")
-      .eq("user_id", user_id)
-      .maybeSingle();
-
-    const phone = settings?.whatsapp_destination;
-    if (!phone) return;
-
-    const { sendWhatsAppMessage } = await import("@/modules/whatsapp/whatsapp");
-    const body = [
-      `⚡ *Strike Update:* You've reached your *${allocated_limit}-email* free trial limit.`,
-      "",
-      "Your connected Gmail accounts remain safe, and smart summaries & WhatsApp alerts are now paused so there are no surprises.",
-      "",
-      "Monthly subscription plans and instant email top-up packs are coming soon — stay tuned!",
-    ].join("\n");
-
-    await sendWhatsAppMessage(phone, "text", { body }, { user_id });
+    const { send_strike_lifecycle_whatsapp } = await import("@/modules/whatsapp/whatsapp");
+    await send_strike_lifecycle_whatsapp(db, user_id, body);
   } catch (err) {
     // Non-fatal: dashboard App Inbox already has the notice
-    console.warn("Trial limit WhatsApp notice skipped:", err);
+    console.warn("Milestone WhatsApp notice skipped:", err);
   }
 }
 
@@ -109,19 +92,94 @@ export async function get_user_subscription(
     const subscription = data as UserSubscription;
     const usage = calculate_usage_snapshot(subscription);
 
-    // Emit a one-time plain-English reminder when 2 or fewer days remain in the trial
-    if (!usage.is_trial_expired && usage.days_remaining <= 2) {
-      await emit_milestone_notification_once(
+    // Emit one-time plain-English App Inbox + WhatsApp reminders for Day 5 (2 days left),
+    // Day 7 (last day), and Trial Expired.
+    if (usage.is_trial_expired) {
+      const created = await emit_milestone_notification_once(
         db,
         user_id,
-        "Your 7-Day Free Trial ends soon",
-        `You have ${usage.days_remaining} day${usage.days_remaining === 1 ? "" : "s"} and ${usage.ai_credits_remaining} processed emails remaining in your 7-day free trial.`,
+        "Your 7-Day Free Trial has ended",
+        "Your 7-day free trial has ended and automated email summaries are now paused. Your connected mailboxes remain safe.",
       );
+      if (created) {
+        await send_milestone_whatsapp_notice(
+          db,
+          user_id,
+          [
+            "🛑 *Strike Intelligence — Free Trial Ended*",
+            "",
+            "You have completed your 7-day free trial and automated email summaries are now paused.",
+            "",
+            "Your connected mailboxes remain safe. Monthly plans are coming soon!",
+          ].join("\n"),
+        );
+      }
+    } else if (usage.days_remaining === 1) {
+      const created = await emit_milestone_notification_once(
+        db,
+        user_id,
+        "Last day of your 7-Day Free Trial",
+        `Today is the final day of your 7-day free trial. You have ${usage.ai_credits_remaining} processed emails remaining.`,
+      );
+      if (created) {
+        await send_milestone_whatsapp_notice(
+          db,
+          user_id,
+          [
+            "⏰ *Strike Intelligence — Last Day of Your Free Trial*",
+            "",
+            `Today is the last day of your 7-day free trial (*${usage.ai_credits_remaining}* of *${subscription.ai_credits_allocated}* emails remaining).`,
+          ].join("\n"),
+        );
+      }
+    } else if (usage.days_remaining === 2) {
+      const created = await emit_milestone_notification_once(
+        db,
+        user_id,
+        "Only 2 days remaining in your 7-Day Free Trial",
+        `You have 2 days and ${usage.ai_credits_remaining} processed emails remaining in your 7-day free trial.`,
+      );
+      if (created) {
+        await send_milestone_whatsapp_notice(
+          db,
+          user_id,
+          [
+            "⏳ *Strike Intelligence — 2 Days Remaining in Your Free Trial*",
+            "",
+            `Only *2 days* are remaining in your 7-day free trial (*${usage.ai_credits_remaining}* of *${subscription.ai_credits_allocated}* emails left).`,
+          ].join("\n"),
+        );
+      }
     }
 
     return { subscription, usage };
   } catch {
     return { subscription: null, usage: null };
+  }
+}
+
+/**
+ * Background sweep called by /api/cron/worker to ensure Day-5, Day-7, and Trial-Ended
+ * WhatsApp + App Inbox notices fire even if the user hasn't opened the dashboard today.
+ */
+export async function check_trial_milestones_for_active_users(
+  db: SupabaseClient,
+): Promise<{ checked: number }> {
+  try {
+    const { data: subs } = await db
+      .from("user_subscriptions")
+      .select("user_id")
+      .eq("status", "active")
+      .limit(200);
+
+    for (const row of subs || []) {
+      if (row.user_id) {
+        await get_user_subscription(db, row.user_id);
+      }
+    }
+    return { checked: subs?.length || 0 };
+  } catch {
+    return { checked: 0 };
   }
 }
 
@@ -207,18 +265,41 @@ export async function consume_ai_credit(
         db,
         user_id,
         `Free trial email limit reached (${subscription.ai_credits_allocated} / ${subscription.ai_credits_allocated})`,
-        `You've used all ${subscription.ai_credits_allocated} processed emails included in your 7-day free trial. Your connected inboxes remain safe, and smart summaries & WhatsApp alerts are paused until monthly plans and top-up packs launch.`,
+        `You have utilized 100% of your ${subscription.ai_credits_allocated}-email free trial quota. Your connected inboxes remain safe, and automated summaries & WhatsApp alerts are paused.`,
       );
       if (created) {
-        await send_trial_limit_whatsapp_notice(db, user_id, subscription.ai_credits_allocated);
+        await send_milestone_whatsapp_notice(
+          db,
+          user_id,
+          [
+            `🛑 *Strike Intelligence — 100% Trial Quota Depleted*`,
+            "",
+            `You have utilized *100%* of your free trial quota (*${subscription.ai_credits_allocated} / ${subscription.ai_credits_allocated}* emails). Your trial summaries are now paused.`,
+            "",
+            "Your connected mailboxes remain safe — monthly plans and top-ups are coming soon!",
+          ].join("\n"),
+        );
       }
     } else if (pct >= 80) {
-      await emit_milestone_notification_once(
+      const created = await emit_milestone_notification_once(
         db,
         user_id,
-        `${balanceAfter} trial emails remaining`,
-        `You've used ${nextUsed} of your ${subscription.ai_credits_allocated} free trial emails. Spam and promotional emails are filtered free and never count toward your limit.`,
+        `80% of your free trial quota used (${balanceAfter} emails left)`,
+        `You have utilized 80% of your free trial quota (${nextUsed} of ${subscription.ai_credits_allocated} emails used). Spam and promotional emails are filtered free and never count toward your limit.`,
       );
+      if (created) {
+        await send_milestone_whatsapp_notice(
+          db,
+          user_id,
+          [
+            `📊 *Strike Intelligence — 80% Free Trial Quota Used*`,
+            "",
+            `You have utilized *80%* of your free trial quota (*${nextUsed} / ${subscription.ai_credits_allocated}* emails used — *${balanceAfter}* remaining).`,
+            "",
+            "Spam and promotional emails are skipped for free and never count toward your limit.",
+          ].join("\n"),
+        );
+      }
     }
   } catch {
     // Non-fatal so email pipeline never fails if ledger write is unavailable

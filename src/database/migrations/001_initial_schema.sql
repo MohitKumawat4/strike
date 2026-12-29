@@ -10,7 +10,7 @@ create extension if not exists pgcrypto;
 create table if not exists email_accounts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
-  provider text not null check (provider in ('gmail')),
+  provider text not null check (provider in ('gmail', 'outlook', 'imap')),
   email_address text not null,
   provider_user_id text,
   encrypted_refresh_token text not null,

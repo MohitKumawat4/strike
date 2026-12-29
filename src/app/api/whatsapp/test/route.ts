@@ -191,16 +191,14 @@ export async function POST(request: NextRequest) {
       console.warn("Template delivery fallback to interactive/text:", templateErr);
       
       const messageText = [
-        "⚡ *Strike WhatsApp Integration Active*",
+        "🎉 *Yay! You are successfully connected to Strike Intelligence through WhatsApp.*",
         "",
-        `Your WhatsApp number (*${cleanPhone}*) is successfully connected to Strike!`,
+        `Your number (*${cleanPhone}*) is now active!`,
         "",
         "📌 *What to expect:*",
-        "• Automated AI summaries for high-priority & urgent emails.",
-        "• Action items and deadline extraction delivered in real-time.",
-        "• Interactive quick-actions directly from WhatsApp.",
-        "",
-        "🚀 _Strike Email Intelligence Dashboard_",
+        "• Short, clear summaries of important emails delivered right here.",
+        "• Instant alerts for OTPs and urgent messages.",
+        "• Spam and promotions automatically skipped for free.",
       ].join("\n");
 
       try {

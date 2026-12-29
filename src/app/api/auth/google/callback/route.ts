@@ -2,6 +2,10 @@ import { NextResponse, after, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { createSupabaseServerClient, createSupabaseAdminClient } from "@/database/supabase/server";
 import { exchangeCodeAndFetchProfile } from "@/modules/email/providers/gmail/gmail.client";
+import {
+  exchange_microsoft_code_and_profile,
+  upsert_connected_email_account,
+} from "@/modules/email/providers/email-provider";
 import { encryptToken } from "@/common/crypto/encryption";
 import { GMAIL_READONLY_SCOPE } from "@/modules/email/providers/gmail/gmail.constants";
 import { get_user_max_mailboxes } from "@/modules/billing/credits.service";
@@ -12,7 +16,13 @@ export async function GET(request: NextRequest) {
 
   const code = searchParams.get("code");
   const state = searchParams.get("state");
-  const googleError = searchParams.get("error");
+  const oauthError = searchParams.get("error");
+  const oauthErrorDesc = searchParams.get("error_description");
+  const isMicrosoftFlow = Boolean(state?.startsWith("ms_") || storedStateIsMicrosoft(cookieStore.get("oauth_google_state")?.value));
+
+  function storedStateIsMicrosoft(val?: string) {
+    return Boolean(val?.startsWith("ms_"));
+  }
 
   const storedState = cookieStore.get("oauth_google_state")?.value;
   // Clean up state cookie
@@ -20,20 +30,24 @@ export async function GET(request: NextRequest) {
 
   const dashboardUrl = new URL("/dashboard", request.url);
 
-  // Handle Google rejection/error
-  if (googleError) {
-    dashboardUrl.searchParams.set("error", `Google connection was cancelled: ${googleError}`);
+  // Handle Google or Microsoft rejection/error
+  if (oauthError) {
+    const providerLabel = isMicrosoftFlow ? "Microsoft" : "Google";
+    dashboardUrl.searchParams.set(
+      "error",
+      `${providerLabel} connection was cancelled: ${oauthErrorDesc || oauthError}`,
+    );
     return NextResponse.redirect(dashboardUrl);
   }
 
   // Verify CSRF state token
   if (!state || !storedState || state !== storedState) {
-    dashboardUrl.searchParams.set("error", "OAuth security verification failed. Please try connecting again.");
+    dashboardUrl.searchParams.set("error", "Security verification failed. Please try connecting your mailbox again.");
     return NextResponse.redirect(dashboardUrl);
   }
 
   if (!code) {
-    dashboardUrl.searchParams.set("error", "Authorization code missing from Google response.");
+    dashboardUrl.searchParams.set("error", "Authorization code missing from sign-in response.");
     return NextResponse.redirect(dashboardUrl);
   }
 
@@ -48,11 +62,68 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const admin_db = createSupabaseAdminClient();
+
+    // ══════ BRANCH A: Microsoft 365 & Outlook OAuth ══════
+    if (isMicrosoftFlow) {
+      const msProfile = await exchange_microsoft_code_and_profile(code, request.nextUrl.origin);
+
+      const [max_mailboxes, existing_accounts_res] = await Promise.all([
+        get_user_max_mailboxes(admin_db, user.id),
+        admin_db.from("email_accounts").select("id, email_address").eq("user_id", user.id),
+      ]);
+      const existing_accounts = existing_accounts_res.data || [];
+      const already_connected = existing_accounts.some(
+        (acc) => acc.email_address.toLowerCase() === msProfile.emailAddress.toLowerCase(),
+      );
+      if (!already_connected && existing_accounts.length >= max_mailboxes) {
+        dashboardUrl.searchParams.set("tab", "accounts");
+        dashboardUrl.searchParams.set(
+          "error",
+          `Your current plan supports up to ${max_mailboxes} connected mailboxes. Disconnect an existing mailbox before adding a new one.`,
+        );
+        return NextResponse.redirect(dashboardUrl);
+      }
+
+      const encryptedRefreshToken = encryptToken(msProfile.refreshToken);
+      const savedAccount = await upsert_connected_email_account(admin_db, {
+        userId: user.id,
+        provider: "outlook",
+        emailAddress: msProfile.emailAddress,
+        encryptedCredentials: encryptedRefreshToken,
+        grantedScopes: msProfile.grantedScopes,
+        providerUserId: msProfile.providerUserId,
+      });
+
+      const { requestMailboxSync, runMailboxSyncPage } = await import("@/modules/email/ingestion/coordinator");
+      await requestMailboxSync(admin_db, savedAccount.id);
+
+      after(async () => {
+        try {
+          await runMailboxSyncPage(admin_db, user.id, savedAccount.id);
+          const { notify_mailbox_connected_whatsapp } = await import("@/modules/whatsapp/whatsapp");
+          await notify_mailbox_connected_whatsapp(admin_db, {
+            userId: user.id,
+            emailAddress: msProfile.emailAddress,
+            providerLabel: /@(outlook|hotmail|live|msn)\./i.test(msProfile.emailAddress)
+              ? "Outlook Mail"
+              : "Microsoft 365",
+          });
+        } catch (syncErr) {
+          console.error("Initial post-OAuth Microsoft mailbox sync error:", syncErr);
+        }
+      });
+
+      dashboardUrl.searchParams.set("connected", "true");
+      dashboardUrl.searchParams.set("account", msProfile.emailAddress);
+      return NextResponse.redirect(dashboardUrl);
+    }
+
+    // ══════ BRANCH B: Google Gmail & Google Workspace OAuth ══════
     // Exchange authorization code for tokens and mailbox details
     const { tokens, emailAddress } = await exchangeCodeAndFetchProfile(code);
 
     // Server-side mailbox cap check (allow reconnecting an existing mailbox, block adding beyond plan cap)
-    const admin_db = createSupabaseAdminClient();
     const [max_mailboxes, existing_accounts_res] = await Promise.all([
       get_user_max_mailboxes(admin_db, user.id),
       admin_db
@@ -68,7 +139,7 @@ export async function GET(request: NextRequest) {
       dashboardUrl.searchParams.set("tab", "accounts");
       dashboardUrl.searchParams.set(
         "error",
-        `Your current plan supports up to ${max_mailboxes} connected Gmail accounts. Disconnect an existing mailbox before adding a new one.`,
+        `Your current plan supports up to ${max_mailboxes} connected mailboxes. Disconnect an existing mailbox before adding a new one.`,
       );
       return NextResponse.redirect(dashboardUrl);
     }
@@ -118,6 +189,14 @@ export async function GET(request: NextRequest) {
     after(async () => {
       try {
         await runMailboxSyncPage(admin_db, user.id, savedAccount.id);
+        const { notify_mailbox_connected_whatsapp } = await import("@/modules/whatsapp/whatsapp");
+        await notify_mailbox_connected_whatsapp(admin_db, {
+          userId: user.id,
+          emailAddress,
+          providerLabel: emailAddress.toLowerCase().endsWith("@gmail.com")
+            ? "Gmail"
+            : "Google Workspace",
+        });
       } catch (syncErr) {
         console.error("Initial post-OAuth mailbox sync error:", syncErr);
       }

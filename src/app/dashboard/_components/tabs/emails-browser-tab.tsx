@@ -32,7 +32,7 @@ import type { ConnectedAccount, EmailMessage, UserSettings } from "../dashboard-
 import { ConfirmModal } from "../confirm-modal";
 import type { ClientEmailItem, PaginatedEmailsResponse } from "@/shared/types";
 import { decode_html_entities } from "@/shared/email-sanitizer";
-import { get_category_label } from "@/shared/labels";
+import { build_webmail_open_url, get_category_label } from "@/shared/labels";
 
 type DatePreset = "all" | "today" | "7d" | "30d" | "custom";
 
@@ -460,21 +460,31 @@ export function EmailsBrowserTab({
                     {decode_html_entities(activeItem.subject)}
                   </h2>
                 </div>
-                <a
-                  href={
-                    activeItem.provider_message_id
-                      ? `https://mail.google.com/mail/u/0/#all/${activeItem.thread_id || activeItem.provider_message_id}`
-                      : `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(activeItem.subject || "")}`
-                  }
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="primary-button"
-                  style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.8rem", fontWeight: 700, padding: "7px 12px", borderRadius: 8, textDecoration: "none" }}
-                >
-                  <Mail size={13} />
-                  <span>Open in Gmail</span>
-                  <ArrowUpRight size={13} />
-                </a>
+                {(() => {
+                  const matchedAccount = accounts.find((a) => a.id === activeItem.account_id);
+                  const openTarget = build_webmail_open_url({
+                    providerMessageId: activeItem.provider_message_id,
+                    threadId: activeItem.thread_id,
+                    mailboxEmail: activeItem.mailbox_email || matchedAccount?.email_address,
+                    provider: matchedAccount?.provider,
+                    grantedScopes: matchedAccount?.granted_scopes,
+                    subject: activeItem.subject,
+                  });
+                  if (!openTarget) return null;
+                  return (
+                    <a
+                      href={openTarget.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="primary-button"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.8rem", fontWeight: 700, padding: "7px 12px", borderRadius: 8, textDecoration: "none" }}
+                    >
+                      <Mail size={13} />
+                      <span>{openTarget.label}</span>
+                      <ArrowUpRight size={13} />
+                    </a>
+                  );
+                })()}
               </div>
 
               {/* Metadata + 1-Click VIP / Ignore Sender */}

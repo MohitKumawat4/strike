@@ -157,7 +157,7 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [x] **CODE-7** Surface real aggregated **Mini App `"Notify Me"` vote counts** inside the Admin Console (`overview/route.ts` + Overview tab)
 - [x] **CODE-8** Verified `/api/v1/visitors/track` fires cleanly via `TopNoticeStrip` on `/`, `/pricing`, and `/dashboard` with matching `visitor_track_schema`
 - [ ] **CODE-9** Audited 8 confirmed-unused legacy V1 tab files (`analytics-tab.tsx`, `error-logs-tab.tsx`, `inbox-view.ts`, `inbox-workspace.module.css`, `inbox-workspace.tsx`, `messages-tab.tsx`, `pipeline-controls.tsx`, `processing-tab.tsx`) — ready to delete on your confirmation
-- [ ] **CODE-10** *(Pre-launch)* Add multi-provider mailbox connection support for **Outlook / Microsoft 365** (Microsoft Graph OAuth) and **Hostinger, Zoho, and Yahoo Mail** (generic IMAP connector with encrypted app passwords + provider picker in Connected Mailboxes tab)
+- [x] **CODE-10** *(Code Complete — Azure App ID Pending)* Built 3-method mailbox onboarding modal & ingestion connectors for **Google / Google Workspace**, **Microsoft Outlook / Microsoft 365** (Graph OAuth v2.0 `/common`), and **Hostinger, Zoho, Yahoo, GoDaddy, and Custom Company Domains** (read-only TLS IMAP `993` with AES-256-GCM credential encryption) *(manual step: add `MICROSOFT_CLIENT_ID` & `MICROSOFT_CLIENT_SECRET` from Azure App Registration to activate 1-click Microsoft login)*
 
 ---
 

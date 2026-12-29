@@ -219,6 +219,7 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
 
       if (error) throw error;
 
+      const isNewlyConnectedNumber = Boolean(fullPhone && fullPhone !== savedDestination);
       setSavedDestination(fullPhone || null);
       onUpdateUserSettings?.({
         whatsapp_destination: fullPhone || null,
@@ -229,7 +230,22 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
         include_gmail_labels: false,
         quiet_hours: nextQuiet,
       });
-      setFeedback({ kind: "ok", text: "Saved your WhatsApp & Smart Rule preferences." });
+
+      // Automatically send the celebratory WhatsApp welcome confirmation when a new mobile number is connected
+      if (isNewlyConnectedNumber) {
+        void fetch("/api/whatsapp/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ destinationPhone: fullPhone }),
+        }).catch(() => {});
+      }
+
+      setFeedback({
+        kind: "ok",
+        text: isNewlyConnectedNumber
+          ? `Connected ${fullPhone} — check your WhatsApp for your welcome confirmation!`
+          : "Saved your WhatsApp & Smart Rule preferences.",
+      });
       router.refresh();
     } catch (err) {
       setFeedback({
@@ -376,7 +392,7 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
         {/* LEFT COLUMN: Controls & Rules */}
         <div className="wr-left">
           {/* 1. WhatsApp Delivery Setup */}
-          <section className="wr-card">
+          <section className="wr-card" data-tour="whatsapp-number">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>

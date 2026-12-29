@@ -2,6 +2,7 @@ import { getPipelineControls } from "@/common/pipeline-controls";
 import { saveUserSettings } from "@/database/user-settings";
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { decodeHtmlEntities } from '@/modules/email/ingestion/email-content';
+import { build_webmail_open_url } from '@/modules/email/providers/email-provider';
 import { format_email_timestamp, sanitize_plain_text, shorten_clean_text } from '@/shared/email-sanitizer';
 import { sendGreetings24hTemplate } from './templates';
 
@@ -486,8 +487,13 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
     sections.push(`*Action Items:*\n${valid_action_items.join('\n')}`);
   }
 
-  if (params.providerMessageId) {
-    sections.push(`Open in Gmail: https://mail.google.com/mail/u/0/#all/${encodeURIComponent(params.providerMessageId)}`);
+  const openLink = build_webmail_open_url({
+    providerMessageId: params.providerMessageId,
+    mailboxEmail: params.mailboxEmail,
+    subject: cleanSubject,
+  });
+  if (openLink) {
+    sections.push(`${openLink.label}: ${openLink.url}`);
   }
 
   // Strict final typography normalization: trim line tails and collapse any 3+ newlines to exactly one blank line (\n\n)
@@ -749,4 +755,75 @@ export async function checkAndRenew24hWindows(db: SupabaseClient): Promise<{ pro
   }
 
   return { processed: users.length, sent };
+}
+
+/**
+ * Dispatches a non-fatal Strike Intelligence lifecycle notice to a user's WhatsApp
+ * (new WhatsApp connection, new mailbox connected, trial day reminders, quota alerts,
+ * or admin +7d trial / suspension updates). Never throws into caller flows.
+ */
+export async function send_strike_lifecycle_whatsapp(
+  db: SupabaseClient,
+  userId: string,
+  bodyText: string,
+  options?: { phoneOverride?: string; fallbackToWelcomeTemplate?: boolean; displayName?: string }
+): Promise<boolean> {
+  try {
+    let phone = options?.phoneOverride?.trim() || '';
+    if (!phone) {
+      const { data: settings } = await db
+        .from('user_settings')
+        .select('whatsapp_destination')
+        .eq('user_id', userId)
+        .maybeSingle();
+      phone = (settings?.whatsapp_destination || '').trim();
+    }
+    if (!phone) return false;
+
+    const cleanBody = bodyText.replace(/\n{3,}/g, '\n\n').trim();
+    try {
+      await sendWhatsAppMessage(phone, 'text', { body: cleanBody }, { user_id: userId });
+      return true;
+    } catch (textErr) {
+      if (options?.fallbackToWelcomeTemplate) {
+        try {
+          const { sendWelcomeOnboardingTemplate } = await import('./templates');
+          await sendWelcomeOnboardingTemplate(phone, options.displayName || 'there', { user_id: userId });
+          return true;
+        } catch (tplErr) {
+          console.warn('Lifecycle WhatsApp template fallback skipped:', tplErr);
+        }
+      }
+      console.warn('Lifecycle WhatsApp text skipped (window may be closed):', textErr);
+      return false;
+    }
+  } catch (err) {
+    console.warn('send_strike_lifecycle_whatsapp error:', err);
+    return false;
+  }
+}
+
+/**
+ * Sends a WhatsApp confirmation whenever a user connects a new Gmail, Google Workspace,
+ * Microsoft 365, or Business Domain (Hostinger/Zoho/Yahoo) mailbox to Strike.
+ */
+export async function notify_mailbox_connected_whatsapp(
+  db: SupabaseClient,
+  params: { userId: string; emailAddress: string; providerLabel: string; connectedAtIso?: string }
+): Promise<boolean> {
+  const timestampLabel =
+    format_email_timestamp(params.connectedAtIso || new Date().toISOString(), 'Asia/Kolkata') ||
+    new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+
+  const body = [
+    '📬 *New Mailbox Connected to Strike Intelligence*',
+    '',
+    `• *Mailbox:* ${params.emailAddress}`,
+    `• *Provider:* ${params.providerLabel}`,
+    `• *Connected at:* ${timestampLabel}`,
+    '',
+    'Strike is now watching this inbox and will send short summaries of important emails right here.',
+  ].join('\n');
+
+  return send_strike_lifecycle_whatsapp(db, params.userId, body);
 }

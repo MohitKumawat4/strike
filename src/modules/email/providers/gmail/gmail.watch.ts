@@ -52,7 +52,7 @@ export async function renewExpiringWatches(
   // Find connected accounts with expired or soon-to-expire watch
   const { data: accounts, error } = await supabaseAdmin
     .from("email_accounts")
-    .select("id, user_id, email_address, encrypted_refresh_token, watch_expiration")
+    .select("id, user_id, provider, granted_scopes, email_address, encrypted_refresh_token, watch_expiration")
     .eq("provider", "gmail")
     .eq("connection_status", "connected")
     .or(`watch_expiration.is.null,watch_expiration.lt.${threshold}`);
@@ -65,6 +65,11 @@ export async function renewExpiringWatches(
   const errors: string[] = [];
 
   for (const account of accounts) {
+    // Skip non-Gmail mailboxes stored with fallback provider tags on pre-migration schemas
+    const scopes = (account.granted_scopes as string[] | null) || [];
+    if (scopes.some((s) => s.startsWith("strike_provider:"))) {
+      continue;
+    }
     try {
       const refreshToken = decryptToken(account.encrypted_refresh_token);
       const oauth2Client = getGoogleOAuthClient();

@@ -23,9 +23,12 @@ export async function POST(request: Request) {
     }
     try {
         const db = createSupabaseAdminClient();
-        const { data: accounts, error } = await db.from("email_accounts").select("id, user_id").eq("provider", "gmail").eq("email_address", email).eq("connection_status", "connected");
+        const { data: rawAccounts, error } = await db.from("email_accounts").select("id, user_id, granted_scopes").eq("provider", "gmail").eq("email_address", email).eq("connection_status", "connected");
         if (error)
             throw error;
+        const accounts = (rawAccounts || []).filter(
+            (a) => !((a.granted_scopes as string[] | null) || []).some((s) => s.startsWith("strike_provider:"))
+        );
         for (const account of accounts || [])
             await requestMailboxSync(db, account.id);
 

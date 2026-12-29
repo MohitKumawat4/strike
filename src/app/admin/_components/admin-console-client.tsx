@@ -2607,8 +2607,8 @@ export function AdminConsoleClient({
                                       className="adm-btn-secondary"
                                       onClick={() =>
                                         askConfirm(
-                                          "Extend trial by 7 days?",
-                                          `Extend active trial window for ${u.email} by 7 days?`,
+                                          "Grant +7 more days of free trial?",
+                                          `Extend the free trial for ${u.email} by 7 days and send them a celebratory WhatsApp appreciation notice?`,
                                           async () => {
                                             const r = await fetch("/api/admin/users", {
                                               method: "PATCH",
@@ -2616,7 +2616,7 @@ export function AdminConsoleClient({
                                               body: JSON.stringify({ user_id: u.user_id, extend_days: 7 }),
                                             });
                                             showNotice(
-                                              r.ok ? `Extended trial for ${u.email} by 7 days.` : "Failed to extend trial.",
+                                              r.ok ? `Granted +7 trial days to ${u.email} and notified them on WhatsApp.` : "Failed to extend trial.",
                                               r.ok ? "success" : "error",
                                             );
                                           },
@@ -2625,6 +2625,32 @@ export function AdminConsoleClient({
                                     >
                                       +7d Trial
                                     </button>
+                                    {u.role !== "super_admin" && (
+                                      <button
+                                        type="button"
+                                        className="adm-btn-danger"
+                                        onClick={() =>
+                                          askConfirm(
+                                            "Stop user's free trial?",
+                                            `Immediately end the free trial for ${u.email} and notify them on WhatsApp that their trial has been stopped?`,
+                                            async () => {
+                                              const r = await fetch("/api/admin/users", {
+                                                method: "PATCH",
+                                                headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ user_id: u.user_id, stop_trial: true }),
+                                              });
+                                              showNotice(
+                                                r.ok ? `Stopped trial for ${u.email} and notified them on WhatsApp.` : "Failed to stop trial.",
+                                                r.ok ? "success" : "error",
+                                              );
+                                            },
+                                            true,
+                                          )
+                                        }
+                                      >
+                                        Stop Trial
+                                      </button>
+                                    )}
                                     {u.role !== "super_admin" && (
                                       <button
                                         type="button"

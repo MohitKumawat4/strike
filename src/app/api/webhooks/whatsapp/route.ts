@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { build_webmail_open_url } from '@/modules/email/providers/email-provider';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60; // 60 seconds
@@ -459,8 +460,13 @@ export async function POST(request: NextRequest) {
                     if (actionLines.length > 0) {
                       expandedParts.push(`*To-Do List:*\n${actionLines.join('\n')}`);
                     }
-                    if (fullMsg.provider_message_id) {
-                      expandedParts.push(`Open in Gmail: https://mail.google.com/mail/u/0/#all/${encodeURIComponent(fullMsg.provider_message_id)}`);
+                    const openLink = build_webmail_open_url({
+                      providerMessageId: fullMsg.provider_message_id,
+                      mailboxEmail: accRow?.email_address,
+                      subject: cleanSub,
+                    });
+                    if (openLink) {
+                      expandedParts.push(`${openLink.label}: ${openLink.url}`);
                     }
 
                     await sendWhatsAppMessage(
