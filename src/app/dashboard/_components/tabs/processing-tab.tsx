@@ -11,7 +11,7 @@
  * ═══════════════════════════════════════════════════════════════════════════ */
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Calendar,
@@ -19,6 +19,7 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  Lock,
   Mail,
   MessageCircle,
   Send,
@@ -81,8 +82,10 @@ const DIGEST_TEMPLATES: Array<{
   },
 ];
 
+const DIGEST_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 const SCHEDULE_OPTIONS: Array<{ key: DigestSchedule; label: string; hint: string }> = [
-  { key: "manual", label: "Manual Only", hint: "Send whenever you tap the button" },
+  { key: "manual", label: "Manual Only", hint: "Send on demand (once per 24 hours)" },
   { key: "daily", label: "Every Day", hint: "Automatic daily summary on WhatsApp" },
   { key: "every_2d", label: "Every 2 Days", hint: "Automatic 2-day catch-up summary" },
   { key: "weekly", label: "Every 7 Days", hint: "Automatic weekly summary" },
@@ -100,9 +103,35 @@ export function SummaryDigestsTab({
   const [schedule, setSchedule] = useState<DigestSchedule>(
     userSettings?.digest_schedule || "manual",
   );
+  const [lastSentIso, setLastSentIso] = useState<string | null>(
+    userSettings?.last_digest_sent_at || null,
+  );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sending, setSending] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (userSettings?.last_digest_sent_at !== undefined) {
+      setLastSentIso(userSettings.last_digest_sent_at || null);
+    }
+  }, [userSettings?.last_digest_sent_at]);
+
+  const lastSentMs = lastSentIso ? Date.parse(lastSentIso) : NaN;
+  const cooldownRemainingMs = Number.isFinite(lastSentMs)
+    ? Math.max(0, lastSentMs + DIGEST_COOLDOWN_MS - nowMs)
+    : 0;
+  const isDailyLimitReached = cooldownRemainingMs > 0;
+  const remHrs = Math.floor(cooldownRemainingMs / 3_600_000);
+  const remMins = Math.max(1, Math.ceil((cooldownRemainingMs % 3_600_000) / 60_000));
+  const unlockCountdown = remHrs > 0 ? `${remHrs}h ${remMins}m` : `${remMins}m`;
+
+  // Refresh the unlock countdown every 30 seconds while daily limit is active
+  useEffect(() => {
+    if (!isDailyLimitReached) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [isDailyLimitReached]);
 
   const hasWhatsApp = Boolean(userSettings?.whatsapp_destination);
   const activeTemplate = DIGEST_TEMPLATES.find((t) => t.key === selectedPeriod) || DIGEST_TEMPLATES[0];
@@ -124,6 +153,7 @@ export function SummaryDigestsTab({
   }, [messages, activeTemplate.hours, selectedPeriod]);
 
   async function handle_send_digest_now() {
+    if (isDailyLimitReached) return;
     if (!hasWhatsApp) {
       setFeedback({
         kind: "err",
@@ -143,17 +173,31 @@ export function SummaryDigestsTab({
           schedule,
         }),
       });
-      const data = (await res.json()) as { success?: boolean; message?: string; error?: string };
+      const data = (await res.json()) as {
+        success?: boolean;
+        message?: string;
+        error?: string;
+        last_digest_sent_at?: string;
+      };
       if (res.ok && data.success) {
+        const stamped = data.last_digest_sent_at || new Date().toISOString();
+        setLastSentIso(stamped);
+        setNowMs(Date.now());
         onUpdateUserSettings({
           digest_schedule: schedule,
           digest_default_period: selectedPeriod,
+          last_digest_sent_at: stamped,
         });
         setFeedback({
           kind: "ok",
           text: data.message || `Sent ${activeTemplate.title} to your WhatsApp!`,
         });
       } else {
+        if (res.status === 429 && data.last_digest_sent_at) {
+          setLastSentIso(data.last_digest_sent_at);
+          setNowMs(Date.now());
+          onUpdateUserSettings({ last_digest_sent_at: data.last_digest_sent_at });
+        }
         setFeedback({
           kind: "err",
           text: data.error || "Could not send summary right now. Please try again.",
@@ -216,14 +260,14 @@ export function SummaryDigestsTab({
             Summary Digests
           </h1>
           <p style={{ margin: "3px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>
-            Pick a 1-day, 2-day, or 7-day summary template to get a clean overview of your inbox on WhatsApp anytime.
+            Pick a 1-day, 2-day, or 7-day summary format to receive one clean overview of your inbox per day on WhatsApp.
           </p>
         </div>
 
         <button
           type="button"
           className="primary-button"
-          disabled={sending}
+          disabled={sending || isDailyLimitReached}
           onClick={() => void handle_send_digest_now()}
           style={{
             padding: "9px 18px",
@@ -233,12 +277,48 @@ export function SummaryDigestsTab({
             display: "inline-flex",
             alignItems: "center",
             gap: 7,
+            opacity: isDailyLimitReached ? 0.68 : 1,
+            cursor: isDailyLimitReached ? "not-allowed" : "pointer",
           }}
         >
-          <Send size={15} />
-          <span>{sending ? "Sending to WhatsApp…" : `Send ${activeTemplate.title} Now`}</span>
+          {isDailyLimitReached ? (
+            <>
+              <Lock size={14} />
+              <span>Used Today · Next in {unlockCountdown}</span>
+            </>
+          ) : (
+            <>
+              <Send size={15} />
+              <span>{sending ? "Sending to WhatsApp…" : `Send ${activeTemplate.title} Now`}</span>
+            </>
+          )}
         </button>
       </div>
+
+      {isDailyLimitReached && (
+        <div
+          style={{
+            padding: "13px 16px",
+            borderRadius: 12,
+            border: "1px solid var(--line)",
+            background: "var(--surface-muted)",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            fontSize: "0.84rem",
+            color: "var(--ink)",
+          }}
+        >
+          <Clock size={16} style={{ color: "var(--brand-plum)", flexShrink: 0 }} />
+          <div>
+            <strong>Daily summary used for today.</strong>{" "}
+            <span style={{ color: "var(--muted)" }}>
+              Summary template messages are single-use per 24 hours so your WhatsApp stays distraction-free. Your next summary unlocks in{" "}
+              <strong style={{ color: "var(--ink)" }}>{unlockCountdown}</strong>.
+            </span>
+          </div>
+        </div>
+      )}
 
       {!hasWhatsApp && (
         <div

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/config/supabase";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/database/supabase/server";
 import { is_microsoft_oauth_configured } from "@/modules/email/providers/email-provider";
+import { sanitize_mailbox_settings_map } from "@/shared/labels";
 import { DashboardSetup } from "./_components/dashboard-setup";
 import { DashboardShell } from "./_components/dashboard-shell";
 
@@ -189,6 +190,9 @@ export default async function DashboardView({
             ? prefs.digest_default_period
             : "1d"
         ) as "1d" | "2d" | "7d" | "important",
+        last_digest_sent_at:
+          typeof prefs.last_digest_sent_at === "string" ? prefs.last_digest_sent_at : null,
+        mailbox_settings: sanitize_mailbox_settings_map(prefs.mailbox_settings),
       }
     : null;
 

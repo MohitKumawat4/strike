@@ -46,7 +46,12 @@ import {
 } from "lucide-react";
 
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
-import { IMAP_PRESETS, type ImapPresetKey } from "@/shared/labels";
+import {
+  format_mailbox_display_name,
+  IMAP_PRESETS,
+  type ImapPresetKey,
+  type MailboxSettingsMap,
+} from "@/shared/labels";
 import { MessageDetailDrawer } from "./message-detail-drawer";
 import { ConfirmModal } from "./confirm-modal";
 import { TopNoticeStrip } from "@/app/_components/top-notice-strip";
@@ -146,6 +151,8 @@ export type UserSettings = {
   mini_app_interests?: string[];
   digest_schedule?: "manual" | "daily" | "every_2d" | "weekly";
   digest_default_period?: "1d" | "2d" | "7d" | "important";
+  last_digest_sent_at?: string | null;
+  mailbox_settings?: MailboxSettingsMap;
 };
 
 /* Classic, Familiar Utility Dashboard Sidebar Tabs */
@@ -211,6 +218,7 @@ type GlobalSearchModalProps = {
   onClose: () => void;
   messages: EmailMessage[];
   accounts: ConnectedAccount[];
+  mailboxSettings?: MailboxSettingsMap;
   onNavigateToTab: (tabKey: TabKey) => void;
   onSelectMessage: (msg: EmailMessage) => void;
   onConnectGmail: () => void;
@@ -291,6 +299,7 @@ function GlobalSearchModal({
   onClose,
   messages,
   accounts,
+  mailboxSettings,
   onNavigateToTab,
   onSelectMessage,
   onConnectGmail,
@@ -303,8 +312,16 @@ function GlobalSearchModal({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const accountMap = useMemo(
-    () => new Map(accounts.map((a) => [a.id, a.email_address])),
-    [accounts]
+    () =>
+      new Map(
+        accounts.map((a) => [
+          a.id,
+          format_mailbox_display_name(a.email_address, mailboxSettings?.[a.id], {
+            include_email: true,
+          }),
+        ]),
+      ),
+    [accounts, mailboxSettings],
   );
 
   useEffect(() => {
@@ -1294,6 +1311,10 @@ export function DashboardShell({
           <AccountsTab
             accounts={accounts}
             messages={messages}
+            userSettings={currentUserSettings}
+            onUpdateUserSettings={(updates) =>
+              setCurrentUserSettings((prev) => ({ ...(prev || {}), ...updates }))
+            }
             onConnectGmail={handleConnectGmail}
           />
         );
@@ -1688,6 +1709,7 @@ export function DashboardShell({
         onClose={() => setIsSearchOpen(false)}
         messages={messages}
         accounts={accounts}
+        mailboxSettings={currentUserSettings?.mailbox_settings}
         onNavigateToTab={handleTabSelect}
         onSelectMessage={(msg) => {
           setSelectedGlobalMessage(msg);
@@ -1724,6 +1746,10 @@ export function DashboardShell({
         <MessageDetailDrawer
           accounts={accounts}
           message={selectedGlobalMessage}
+          userSettings={currentUserSettings}
+          onUpdateUserSettings={(updates) =>
+            setCurrentUserSettings((prev) => ({ ...(prev || {}), ...updates }))
+          }
           onClose={() => setSelectedGlobalMessage(null)}
         />
       )}

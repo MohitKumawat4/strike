@@ -7,27 +7,42 @@
  * ═══════════════════════════════════════════════════════════════════════════ */
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  BellOff,
   CheckCircle2,
   Clock,
   Lock,
   Mail,
   Plus,
   RefreshCw,
+  Settings2,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
-import type { ConnectedAccount, EmailMessage } from "../dashboard-shell";
+import type { ConnectedAccount, EmailMessage, UserSettings } from "../dashboard-shell";
 import { ConfirmModal } from "../confirm-modal";
-import { resolve_account_provider_label } from "@/shared/labels";
+import {
+  format_mailbox_display_name,
+  MAILBOX_EMOJI_PRESETS,
+  MAILBOX_NAME_PRESETS,
+  MAILBOX_NUMBER_PRESETS,
+  resolve_account_provider_label,
+  type MailboxCustomSetting,
+  type MailboxDeliveryMode,
+  type MailboxSettingsMap,
+} from "@/shared/labels";
 
 type AccountsTabProps = {
   accounts: ConnectedAccount[];
   messages: EmailMessage[];
+  userSettings?: UserSettings | null;
+  onUpdateUserSettings?: (updates: Partial<UserSettings>) => void;
   maxMailboxes?: number;
   onConnectGmail: () => void;
 };
@@ -42,6 +57,8 @@ const STATUS_META: Record<string, { icon: typeof CheckCircle2; label: string; to
 export function AccountsTab({
   accounts,
   messages,
+  userSettings = null,
+  onUpdateUserSettings,
   maxMailboxes = 5,
   onConnectGmail,
 }: AccountsTabProps) {
@@ -50,6 +67,115 @@ export function AccountsTab({
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [accountToDisconnect, setAccountToDisconnect] = useState<{ id: string; email: string } | null>(null);
+
+  // Per-mailbox custom settings state (label, number tag, emoji, delivery mode)
+  const [localMailboxSettings, setLocalMailboxSettings] = useState<MailboxSettingsMap>(
+    userSettings?.mailbox_settings || {},
+  );
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [draftLabel, setDraftLabel] = useState("");
+  const [draftEmoji, setDraftEmoji] = useState("");
+  const [draftNumber, setDraftNumber] = useState("");
+  const [draftMode, setDraftMode] = useState<MailboxDeliveryMode>("all_non_spam");
+  const [savingSettingsId, setSavingSettingsId] = useState<string | null>(null);
+  const [cardFeedback, setCardFeedback] = useState<{
+    accountId: string;
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const [pendingModeConfirm, setPendingModeConfirm] = useState<{
+    accountId: string;
+    email: string;
+    nextMode: MailboxDeliveryMode;
+  } | null>(null);
+
+  useEffect(() => {
+    setLocalMailboxSettings(userSettings?.mailbox_settings || {});
+  }, [userSettings?.mailbox_settings]);
+
+  function openMailboxEditor(account: ConnectedAccount) {
+    if (editingAccountId === account.id) {
+      setEditingAccountId(null);
+      return;
+    }
+    const existing: MailboxCustomSetting = localMailboxSettings[account.id] || {};
+    setDraftLabel(existing.label || "");
+    setDraftEmoji(existing.emoji || "");
+    setDraftNumber(existing.number_tag || "");
+    setDraftMode(existing.delivery_mode || "all_non_spam");
+    setCardFeedback(null);
+    setEditingAccountId(account.id);
+  }
+
+  async function persistMailboxSettings(accountId: string, email: string) {
+    setSavingSettingsId(accountId);
+    setCardFeedback(null);
+    try {
+      const res = await fetch("/api/settings/pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mailbox_setting: {
+            account_id: accountId,
+            label: draftLabel.trim(),
+            emoji: draftEmoji.trim(),
+            number_tag: draftNumber.trim().replace(/^#+/, ""),
+            delivery_mode: draftMode,
+          },
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        mailbox_settings?: MailboxSettingsMap;
+      };
+      if (!res.ok || !data.success || !data.mailbox_settings) {
+        setCardFeedback({
+          accountId,
+          kind: "err",
+          text: data.error || "Could not save mailbox settings. Please try again.",
+        });
+        return;
+      }
+
+      setLocalMailboxSettings(data.mailbox_settings);
+      onUpdateUserSettings?.({ mailbox_settings: data.mailbox_settings });
+      setEditingAccountId(null);
+      setCardFeedback({
+        accountId,
+        kind: "ok",
+        text: `Saved settings for ${format_mailbox_display_name(email, data.mailbox_settings[accountId])}.`,
+      });
+      router.refresh();
+      setTimeout(() => {
+        setCardFeedback((prev) => (prev?.accountId === accountId && prev.kind === "ok" ? null : prev));
+      }, 3800);
+    } catch {
+      setCardFeedback({
+        accountId,
+        kind: "err",
+        text: "Network error while saving mailbox settings. Please try again.",
+      });
+    } finally {
+      setSavingSettingsId(null);
+      setPendingModeConfirm(null);
+    }
+  }
+
+  function handleSaveClick(account: ConnectedAccount) {
+    const prevMode: MailboxDeliveryMode =
+      localMailboxSettings[account.id]?.delivery_mode || "all_non_spam";
+    // Changing delivery mode alters which emails reach WhatsApp, so ask for confirmation first
+    if (draftMode !== prevMode) {
+      setPendingModeConfirm({
+        accountId: account.id,
+        email: account.email_address,
+        nextMode: draftMode,
+      });
+      return;
+    }
+    void persistMailboxSettings(account.id, account.email_address);
+  }
 
   const countByAccount = useMemo(() => {
     const map = new Map<string, number>();
@@ -218,13 +344,29 @@ export function AccountsTab({
             const lastSync = account.last_successful_sync_at
               ? new Date(account.last_successful_sync_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
               : "Not synced yet";
+            const setting: MailboxCustomSetting = localMailboxSettings[account.id] || {
+              delivery_mode: "all_non_spam",
+            };
+            const isEditing = editingAccountId === account.id;
+            const isSavingSettings = savingSettingsId === account.id;
+            const mode = setting.delivery_mode || "all_non_spam";
+            const feedbackForCard = cardFeedback?.accountId === account.id ? cardFeedback : null;
+            const previewLabel = format_mailbox_display_name(
+              account.email_address,
+              {
+                label: draftLabel,
+                emoji: draftEmoji,
+                number_tag: draftNumber,
+              },
+              { include_email: true },
+            );
 
             return (
               <article
                 key={account.id}
                 style={{
                   background: "var(--surface)",
-                  border: "1px solid var(--line)",
+                  border: isEditing ? "1.5px solid var(--brand-plum)" : "1px solid var(--line)",
                   borderRadius: 14,
                   padding: 20,
                   display: "flex",
@@ -234,14 +376,65 @@ export function AccountsTab({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <div style={{ width: 40, height: 40, borderRadius: 10, background: "var(--tint-rose-bg)", color: "var(--tint-rose-icon)", display: "grid", placeItems: "center", flexShrink: 0 }}>
-                    <Mail size={19} />
+                  <div
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 10,
+                      background: "var(--tint-rose-bg)",
+                      color: "var(--tint-rose-icon)",
+                      display: "grid",
+                      placeItems: "center",
+                      flexShrink: 0,
+                      fontSize: setting.emoji ? "1.22rem" : undefined,
+                      lineHeight: 1,
+                    }}
+                  >
+                    {setting.emoji ? <span>{setting.emoji}</span> : <Mail size={19} />}
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <strong style={{ display: "block", fontSize: "0.94rem", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {account.email_address}
-                    </strong>
-                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 4 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      {setting.number_tag && (
+                        <span
+                          style={{
+                            fontSize: "0.68rem",
+                            fontWeight: 800,
+                            padding: "2px 7px",
+                            borderRadius: 999,
+                            background: "var(--surface-pill)",
+                            color: "var(--brand-plum)",
+                          }}
+                        >
+                          #{setting.number_tag}
+                        </span>
+                      )}
+                      <strong
+                        style={{
+                          fontSize: "0.94rem",
+                          color: "var(--ink)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {setting.label || account.email_address}
+                      </strong>
+                    </div>
+                    {setting.label && (
+                      <div
+                        style={{
+                          fontSize: "0.78rem",
+                          color: "var(--muted)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          marginTop: 1,
+                        }}
+                      >
+                        {account.email_address}
+                      </div>
+                    )}
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 5 }}>
                       <span
                         style={{
                           display: "inline-flex",
@@ -270,9 +463,94 @@ export function AccountsTab({
                       >
                         {resolve_account_provider_label(account)}
                       </span>
+                      {mode === "strict_important" && (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            fontSize: "0.69rem",
+                            fontWeight: 750,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            background: "var(--brand-plum)",
+                            color: "var(--brand-plum-text)",
+                          }}
+                        >
+                          <Sparkles size={10} /> Strict Important Only
+                        </span>
+                      )}
+                      {mode === "mute_whatsapp" && (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            fontSize: "0.69rem",
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            background: "var(--tint-peach-bg)",
+                            color: "var(--warning)",
+                          }}
+                        >
+                          <BellOff size={10} /> WhatsApp Muted
+                        </span>
+                      )}
+                      {mode === "all_non_spam" && (
+                        <span
+                          style={{
+                            fontSize: "0.69rem",
+                            fontWeight: 650,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            border: "1px solid var(--line)",
+                            background: "var(--surface)",
+                            color: "var(--muted)",
+                          }}
+                        >
+                          All Non-Spam → WhatsApp
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
+
+                {feedbackForCard && (
+                  <div
+                    role="status"
+                    style={{
+                      padding: "9px 12px",
+                      borderRadius: 9,
+                      fontSize: "0.79rem",
+                      fontWeight: 600,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      background:
+                        feedbackForCard.kind === "ok"
+                          ? "var(--priority-surface)"
+                          : "rgba(184, 59, 49, 0.12)",
+                      border: `1px solid ${
+                        feedbackForCard.kind === "ok"
+                          ? "var(--priority-line)"
+                          : "rgba(184, 59, 49, 0.35)"
+                      }`,
+                      color: feedbackForCard.kind === "ok" ? "var(--ink)" : "#b83b31",
+                    }}
+                  >
+                    <span>{feedbackForCard.text}</span>
+                    <button
+                      type="button"
+                      aria-label="Dismiss status message"
+                      onClick={() => setCardFeedback(null)}
+                      style={{ border: 0, background: "transparent", color: "inherit", padding: 2, cursor: "pointer" }}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", borderRadius: 10, background: "var(--surface-muted)", fontSize: "0.8rem" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)" }}>
@@ -289,17 +567,329 @@ export function AccountsTab({
                   </div>
                 </div>
 
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, paddingTop: 4 }}>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={isSyncing || isDisconnecting}
-                    onClick={() => void handleSync(account.id)}
-                    style={{ padding: "7px 12px", borderRadius: 8, fontSize: "0.78rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 5 }}
+                {/* Inline Simple Mailbox Settings Panel */}
+                {isEditing && (
+                  <div
+                    style={{
+                      padding: 14,
+                      borderRadius: 12,
+                      background: "var(--surface-muted)",
+                      border: "1px solid var(--line)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 13,
+                    }}
                   >
-                    <RefreshCw size={13} className={isSyncing ? "spin-icon" : ""} />
-                    <span>{isSyncing ? "Syncing…" : "Sync Now"}</span>
-                  </button>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong style={{ fontSize: "0.84rem", color: "var(--ink)" }}>
+                        Mailbox Settings
+                      </strong>
+                      <button
+                        type="button"
+                        aria-label="Close mailbox settings"
+                        onClick={() => setEditingAccountId(null)}
+                        style={{ border: 0, background: "transparent", color: "var(--muted)", padding: 2, cursor: "pointer" }}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+
+                    {/* 1. Mailbox Name Presets + Custom */}
+                    <div>
+                      <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--ink)", marginBottom: 6 }}>
+                        Mailbox Name
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 7 }}>
+                        {MAILBOX_NAME_PRESETS.map((preset) => {
+                          const active = draftLabel.trim().toLowerCase() === preset.toLowerCase();
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setDraftLabel(active ? "" : preset)}
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: 999,
+                                fontSize: "0.72rem",
+                                fontWeight: 650,
+                                border: active ? "1px solid var(--brand-plum)" : "1px solid var(--line)",
+                                background: active ? "var(--brand-plum)" : "var(--surface)",
+                                color: active ? "var(--brand-plum-text)" : "var(--ink)",
+                                cursor: "pointer",
+                              }}
+                            >
+                              {preset}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="text"
+                        value={draftLabel}
+                        maxLength={40}
+                        onChange={(e) => setDraftLabel(e.target.value)}
+                        placeholder="Or type any custom name (e.g. Client Inbox)…"
+                        style={{
+                          width: "100%",
+                          padding: "7px 10px",
+                          borderRadius: 8,
+                          border: "1px solid var(--field-border)",
+                          background: "var(--surface)",
+                          color: "var(--ink)",
+                          fontSize: "0.8rem",
+                        }}
+                      />
+                    </div>
+
+                    {/* 2. Mailbox Number Presets + Custom */}
+                    <div>
+                      <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--ink)", marginBottom: 6 }}>
+                        Mailbox Number (Optional)
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5, alignItems: "center" }}>
+                        <button
+                          type="button"
+                          onClick={() => setDraftNumber("")}
+                          style={{
+                            padding: "4px 9px",
+                            borderRadius: 999,
+                            fontSize: "0.72rem",
+                            fontWeight: 650,
+                            border: !draftNumber ? "1px solid var(--brand-plum)" : "1px solid var(--line)",
+                            background: !draftNumber ? "var(--brand-plum)" : "var(--surface)",
+                            color: !draftNumber ? "var(--brand-plum-text)" : "var(--ink)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          None
+                        </button>
+                        {MAILBOX_NUMBER_PRESETS.map((num) => {
+                          const active = draftNumber === num;
+                          return (
+                            <button
+                              key={num}
+                              type="button"
+                              onClick={() => setDraftNumber(active ? "" : num)}
+                              style={{
+                                padding: "4px 9px",
+                                borderRadius: 999,
+                                fontSize: "0.72rem",
+                                fontWeight: 650,
+                                border: active ? "1px solid var(--brand-plum)" : "1px solid var(--line)",
+                                background: active ? "var(--brand-plum)" : "var(--surface)",
+                                color: active ? "var(--brand-plum-text)" : "var(--ink)",
+                                cursor: "pointer",
+                              }}
+                            >
+                              #{num}
+                            </button>
+                          );
+                        })}
+                        <input
+                          type="text"
+                          value={draftNumber}
+                          maxLength={8}
+                          onChange={(e) => setDraftNumber(e.target.value.replace(/^#+/, ""))}
+                          placeholder="Custom #"
+                          style={{
+                            width: 82,
+                            padding: "4px 8px",
+                            borderRadius: 8,
+                            border: "1px solid var(--field-border)",
+                            background: "var(--surface)",
+                            color: "var(--ink)",
+                            fontSize: "0.76rem",
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 3. Emoji Badge Presets + Custom */}
+                    <div>
+                      <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--ink)", marginBottom: 6 }}>
+                        Emoji Badge (Optional)
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 5, alignItems: "center" }}>
+                        <button
+                          type="button"
+                          onClick={() => setDraftEmoji("")}
+                          style={{
+                            padding: "4px 9px",
+                            borderRadius: 999,
+                            fontSize: "0.72rem",
+                            fontWeight: 650,
+                            border: !draftEmoji ? "1px solid var(--brand-plum)" : "1px solid var(--line)",
+                            background: !draftEmoji ? "var(--brand-plum)" : "var(--surface)",
+                            color: !draftEmoji ? "var(--brand-plum-text)" : "var(--ink)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          None
+                        </button>
+                        {MAILBOX_EMOJI_PRESETS.map((em) => {
+                          const active = draftEmoji === em;
+                          return (
+                            <button
+                              key={em}
+                              type="button"
+                              aria-label={`Use emoji ${em}`}
+                              onClick={() => setDraftEmoji(active ? "" : em)}
+                              style={{
+                                width: 30,
+                                height: 28,
+                                borderRadius: 8,
+                                fontSize: "0.95rem",
+                                lineHeight: 1,
+                                display: "grid",
+                                placeItems: "center",
+                                border: active ? "1.5px solid var(--brand-plum)" : "1px solid var(--line)",
+                                background: active ? "var(--priority-surface)" : "var(--surface)",
+                                cursor: "pointer",
+                              }}
+                            >
+                              {em}
+                            </button>
+                          );
+                        })}
+                        <input
+                          type="text"
+                          value={draftEmoji}
+                          maxLength={8}
+                          onChange={(e) => setDraftEmoji(e.target.value)}
+                          placeholder="Custom"
+                          aria-label="Custom mailbox emoji"
+                          style={{
+                            width: 68,
+                            padding: "4px 8px",
+                            borderRadius: 8,
+                            border: "1px solid var(--field-border)",
+                            background: "var(--surface)",
+                            color: "var(--ink)",
+                            fontSize: "0.76rem",
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 4. WhatsApp Delivery Mode for This Mailbox */}
+                    <div>
+                      <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--ink)", marginBottom: 6 }}>
+                        WhatsApp Alerts for This Mailbox
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        {(
+                          [
+                            {
+                              value: "all_non_spam" as const,
+                              title: "All Non-Spam & Non-Promo (Default)",
+                              desc: "Filters spam and promotions automatically; summarizes and sends every other email straight to WhatsApp.",
+                            },
+                            {
+                              value: "strict_important" as const,
+                              title: "Strict Important Only",
+                              desc: "Only high-priority, action-needed, or VIP emails from this mailbox reach WhatsApp.",
+                            },
+                            {
+                              value: "mute_whatsapp" as const,
+                              title: "Mute WhatsApp",
+                              desc: "Keep syncing emails here on your dashboard, but pause WhatsApp alerts for this mailbox.",
+                            },
+                          ]
+                        ).map((opt) => {
+                          const active = draftMode === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setDraftMode(opt.value)}
+                              style={{
+                                textAlign: "left",
+                                padding: "9px 11px",
+                                borderRadius: 9,
+                                border: active ? "1.5px solid var(--brand-plum)" : "1px solid var(--line)",
+                                background: active ? "var(--priority-surface)" : "var(--surface)",
+                                cursor: "pointer",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 2,
+                              }}
+                            >
+                              <strong style={{ fontSize: "0.79rem", color: "var(--ink)" }}>
+                                {opt.title}
+                              </strong>
+                              <span style={{ fontSize: "0.72rem", color: "var(--muted)", lineHeight: 1.4 }}>
+                                {opt.desc}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Live Display Preview */}
+                    <div
+                      style={{
+                        padding: "7px 10px",
+                        borderRadius: 8,
+                        background: "var(--surface)",
+                        border: "1px dashed var(--line)",
+                        fontSize: "0.75rem",
+                        color: "var(--muted)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Preview: <strong style={{ color: "var(--ink)" }}>{previewLabel}</strong>
+                    </div>
+
+                    {/* Save / Cancel */}
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 7 }}>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={isSavingSettings}
+                        onClick={() => setEditingAccountId(null)}
+                        style={{ padding: "6px 12px", borderRadius: 8, fontSize: "0.76rem", fontWeight: 600 }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={isSavingSettings}
+                        onClick={() => handleSaveClick(account)}
+                        style={{ padding: "6px 14px", borderRadius: 8, fontSize: "0.76rem", fontWeight: 700 }}
+                      >
+                        {isSavingSettings ? "Saving…" : "Save Settings"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
+                  <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={isSyncing || isDisconnecting}
+                      onClick={() => void handleSync(account.id)}
+                      style={{ padding: "7px 12px", borderRadius: 8, fontSize: "0.78rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 5 }}
+                    >
+                      <RefreshCw size={13} className={isSyncing ? "spin-icon" : ""} />
+                      <span>{isSyncing ? "Syncing…" : "Sync Now"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={isEditing ? "primary-button" : "secondary-button"}
+                      disabled={isDisconnecting}
+                      onClick={() => openMailboxEditor(account)}
+                      style={{ padding: "7px 12px", borderRadius: 8, fontSize: "0.78rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 5 }}
+                    >
+                      <Settings2 size={13} />
+                      <span>{isEditing ? "Close Settings" : "Mailbox Settings"}</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
                     className="secondary-button"
@@ -315,6 +905,41 @@ export function AccountsTab({
             );
           })}
         </div>
+      )}
+
+      {pendingModeConfirm && (
+        <ConfirmModal
+          isOpen={Boolean(pendingModeConfirm)}
+          title={
+            pendingModeConfirm.nextMode === "strict_important"
+              ? "Switch to Strict Important Only?"
+              : pendingModeConfirm.nextMode === "mute_whatsapp"
+                ? "Mute WhatsApp alerts for this mailbox?"
+                : "Deliver all non-spam emails to WhatsApp?"
+          }
+          description={
+            pendingModeConfirm.nextMode === "strict_important"
+              ? `Only urgent, action-needed, or VIP emails from ${pendingModeConfirm.email} will be sent to WhatsApp.`
+              : pendingModeConfirm.nextMode === "mute_whatsapp"
+                ? `Emails from ${pendingModeConfirm.email} will keep syncing to your dashboard, but WhatsApp alerts from this mailbox will be paused.`
+                : `Spam and promotions from ${pendingModeConfirm.email} will still be skipped automatically, and every other summarized email will be delivered to WhatsApp.`
+          }
+          confirmLabel="Confirm"
+          cancelLabel="Cancel"
+          isDestructive={pendingModeConfirm.nextMode === "mute_whatsapp"}
+          isLoading={Boolean(savingSettingsId)}
+          icon={
+            pendingModeConfirm.nextMode === "strict_important" ? (
+              <Sparkles size={20} />
+            ) : pendingModeConfirm.nextMode === "mute_whatsapp" ? (
+              <BellOff size={20} />
+            ) : (
+              <Settings2 size={20} />
+            )
+          }
+          onConfirm={() => void persistMailboxSettings(pendingModeConfirm.accountId, pendingModeConfirm.email)}
+          onClose={() => setPendingModeConfirm(null)}
+        />
       )}
 
       {accountToDisconnect && (

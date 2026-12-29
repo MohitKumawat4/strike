@@ -17,6 +17,10 @@ import type {
 import type { ExecutionLayer } from "@/common/logging/layer-logger.types";
 import { afterResume } from "@/common/pipeline-controls";
 import { formatEmailPreview } from "@/modules/email/email-preview";
+import {
+  format_mailbox_display_name,
+  get_mailbox_setting,
+} from "@/shared/labels";
 
 export const DEBOUNCE_HOLD_MS = 30_000; // 30-second sliding batch hold
 export const MAX_BATCH_HOLD_MS = 120_000; // Hard 2-minute ceiling so busy inboxes never stall
@@ -78,6 +82,16 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
   ): Promise<CheckpointExecutionResult> {
     const { message, settings } = context;
     const prefs = settings?.notification_preferences || {};
+
+    // Per-mailbox Mute WhatsApp guard: keep syncing to dashboard, skip WhatsApp alert
+    const mailbox_setting = get_mailbox_setting(prefs, message.account_id);
+    if (mailbox_setting.delivery_mode === "mute_whatsapp") {
+      return {
+        success: true,
+        messageStatus: context.status,
+        metadata: { reason: "mailbox_whatsapp_muted" },
+      };
+    }
 
     // Validate delivery time window
     const age = Date.now() - Date.parse(message.received_at);
@@ -164,13 +178,18 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
       aiImportance = aiImportance ?? (dbAi?.importance !== undefined ? Number(dbAi.importance) : undefined);
     }
 
-    // Look up the exact connected Gmail address so multi-mailbox users always know which inbox received the email
+    // Look up the exact connected mailbox address and format with any custom emoji/number/label
     const { data: accountRow } = await db
       .from("email_accounts")
       .select("email_address")
       .eq("id", message.account_id)
       .maybeSingle();
-    const mailboxEmail = accountRow?.email_address || message.recipients?.[0]?.raw || undefined;
+    const rawAccountEmail = accountRow?.email_address || message.recipients?.[0]?.raw || undefined;
+    const mailboxEmail = rawAccountEmail
+      ? format_mailbox_display_name(rawAccountEmail, mailbox_setting, {
+          include_email: true,
+        })
+      : undefined;
 
     // Determine whether to use AI summary text or raw email preview (AI summary whenever Smart Summaries is ON)
     const useRawPreview = !context.controls.use_ai || !summaryText;

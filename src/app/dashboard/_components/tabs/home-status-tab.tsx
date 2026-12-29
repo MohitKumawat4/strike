@@ -26,6 +26,7 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Star,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
 import { saveUserSettings } from "@/database/user-settings";
@@ -78,6 +79,12 @@ export function HomeStatusTab({
   const [plan, setPlan] = useState<ClientPlanSummary | null>(null);
   const [savingSwitch, setSavingSwitch] = useState(false);
   const [savingActionToggle, setSavingActionToggle] = useState(false);
+  const [betaRating, setBetaRating] = useState<number>(5);
+  const [betaTags, setBetaTags] = useState<string[]>([]);
+  const [betaNote, setBetaNote] = useState<string>("");
+  const [betaSubmitting, setBetaSubmitting] = useState(false);
+  const [betaSubmittedMsg, setBetaSubmittedMsg] = useState<string | null>(null);
+  const [betaErrorMsg, setBetaErrorMsg] = useState<string | null>(null);
   const [confirmToggle, setConfirmToggle] = useState<{
     key: "use_ai" | "send_whatsapp" | "filter_unwanted";
     nextVal: boolean;
@@ -115,6 +122,37 @@ export function HomeStatusTab({
 
   const hasWhatsApp = Boolean(userSettings?.whatsapp_destination);
   const includeActionItems = userSettings?.include_action_items === true;
+  const showBetaExtensionCard = daysLeft <= 2 || isLimitReached || isExpired;
+
+  async function submit_beta_extension_request() {
+    setBetaSubmitting(true);
+    setBetaErrorMsg(null);
+    try {
+      const res = await fetch("/api/v1/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: "trial_extension_request",
+          rating: betaRating,
+          tags: betaTags,
+          note: betaNote.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        setBetaErrorMsg(data.error || "Could not submit your request right now. Please try again.");
+        return;
+      }
+      setBetaSubmittedMsg(
+        data.message ||
+          "Request received! The Strike Team will review your feedback and activate your +7-day Beta pass shortly.",
+      );
+    } catch {
+      setBetaErrorMsg("Network error. Please try again in a moment.");
+    } finally {
+      setBetaSubmitting(false);
+    }
+  }
 
   async function toggle_action_items_on_home() {
     setSavingActionToggle(true);
@@ -222,6 +260,181 @@ export function HomeStatusTab({
             View Upcoming Plans
           </Link>
         </div>
+      )}
+
+      {/* Early Access Beta Perk: Unlock +7 More Free Days for 30 Seconds of Feedback */}
+      {showBetaExtensionCard && (
+        <section
+          className="cli-card"
+          style={{
+            borderColor: "var(--brand-plum)",
+            background: "var(--priority-surface)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+            <div>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  fontSize: "0.7rem",
+                  fontWeight: 750,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.06em",
+                  padding: "3px 9px",
+                  borderRadius: 999,
+                  background: "var(--brand-plum)",
+                  color: "var(--brand-plum-text)",
+                  marginBottom: 7,
+                }}
+              >
+                <Sparkles size={11} /> Early Access Beta Perk
+              </span>
+              <h2 style={{ margin: 0, fontSize: "1.06rem", fontWeight: 750, color: "var(--ink)" }}>
+                Unlock +7 More Free Days with 30 Seconds of Feedback
+              </h2>
+              <p style={{ margin: "4px 0 0", fontSize: "0.83rem", color: "var(--muted)", lineHeight: 1.5, maxWidth: 680 }}>
+                Because you are one of our Early Access Beta Users, share a quick rating and note with the Strike Team to request a complimentary 7-day extension (150 more emails) on this same account while paid plans are being finalized.
+              </p>
+            </div>
+          </div>
+
+          {betaSubmittedMsg ? (
+            <div
+              role="status"
+              style={{
+                padding: "12px 14px",
+                borderRadius: 10,
+                background: "var(--surface)",
+                border: "1px solid var(--priority-line)",
+                color: "var(--ink)",
+                fontSize: "0.85rem",
+                fontWeight: 600,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <CheckCircle2 size={16} style={{ color: "var(--success)", flexShrink: 0 }} />
+              <span>{betaSubmittedMsg}</span>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
+              {/* 1–5 Star Rating */}
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--ink)" }}>Your Rating:</span>
+                <div style={{ display: "inline-flex", gap: 4 }}>
+                  {[1, 2, 3, 4, 5].map((starVal) => (
+                    <button
+                      key={starVal}
+                      type="button"
+                      aria-label={`Rate ${starVal} out of 5`}
+                      onClick={() => setBetaRating(starVal)}
+                      style={{
+                        border: "1px solid var(--line)",
+                        background: starVal <= betaRating ? "var(--brand-plum)" : "var(--surface)",
+                        color: starVal <= betaRating ? "var(--brand-plum-text)" : "var(--muted)",
+                        borderRadius: 8,
+                        width: 32,
+                        height: 30,
+                        display: "grid",
+                        placeItems: "center",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Star size={14} fill={starVal <= betaRating ? "currentColor" : "none"} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 1-Tap Feedback Chips */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {[
+                  "Saves me time",
+                  "Love WhatsApp summaries",
+                  "Easy to use",
+                  "Want more mailboxes",
+                  "Improve spam filtering",
+                ].map((tag) => {
+                  const active = betaTags.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() =>
+                        setBetaTags((prev) =>
+                          prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+                        )
+                      }
+                      style={{
+                        padding: "5px 11px",
+                        borderRadius: 999,
+                        fontSize: "0.75rem",
+                        fontWeight: 650,
+                        border: active ? "1px solid var(--brand-plum)" : "1px solid var(--line)",
+                        background: active ? "var(--brand-plum)" : "var(--surface)",
+                        color: active ? "var(--brand-plum-text)" : "var(--ink)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Optional Short Note + Submit */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={betaNote}
+                  onChange={(e) => setBetaNote(e.target.value)}
+                  placeholder="Optional: tell the Strike Team one thing you love or want improved…"
+                  style={{
+                    flex: "1 1 260px",
+                    padding: "9px 12px",
+                    borderRadius: 9,
+                    border: "1px solid var(--field-border)",
+                    background: "var(--surface)",
+                    color: "var(--ink)",
+                    fontSize: "0.82rem",
+                  }}
+                />
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={betaSubmitting}
+                  onClick={() => void submit_beta_extension_request()}
+                  style={{
+                    padding: "9px 16px",
+                    borderRadius: 9,
+                    fontSize: "0.82rem",
+                    fontWeight: 700,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  <Sparkles size={14} />
+                  <span>{betaSubmitting ? "Sending…" : "Request +7 Free Days"}</span>
+                </button>
+              </div>
+
+              {betaErrorMsg && (
+                <div style={{ fontSize: "0.8rem", color: "#b83b31", fontWeight: 600 }}>
+                  {betaErrorMsg}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Hero Greeting + Unified 7-Day Free Trial (150 Processed Emails) Strip */}
@@ -587,44 +800,54 @@ export function HomeStatusTab({
                   value: controls.filter_unwanted,
                 },
               ]
-            ).map((sw) => (
-              <div
-                key={sw.key}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  background: "var(--surface-muted)",
-                }}
-              >
-                <div>
-                  <strong style={{ display: "block", fontSize: "0.85rem", color: "var(--ink)" }}>{sw.label}</strong>
-                  <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>{sw.sub}</span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={sw.value}
-                  data-on={String(sw.value)}
-                  className="cli-switch"
-                  onClick={() =>
-                    setConfirmToggle({
-                      key: sw.key,
-                      nextVal: !sw.value,
-                      title: `${!sw.value ? "Turn on" : "Turn off"} ${sw.label}?`,
-                      description: !sw.value
-                        ? `Enable ${sw.label.toLowerCase()} for newly arriving emails?`
-                        : `Pause ${sw.label.toLowerCase()}? You can turn it back on anytime.`,
-                    })
-                  }
+            ).map((sw) => {
+              const needsWhatsApp = !hasWhatsApp && (sw.key === "send_whatsapp" || sw.key === "use_ai");
+              const effectiveOn = needsWhatsApp ? false : sw.value;
+              return (
+                <div
+                  key={sw.key}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    background: "var(--surface-muted)",
+                  }}
                 >
-                  <span className="cli-switch-dot" />
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <strong style={{ display: "block", fontSize: "0.85rem", color: "var(--ink)" }}>{sw.label}</strong>
+                    <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
+                      {needsWhatsApp ? "Paused until you add your WhatsApp number" : sw.sub}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={effectiveOn}
+                    data-on={String(effectiveOn)}
+                    className="cli-switch"
+                    onClick={() => {
+                      if (needsWhatsApp) {
+                        onNavigate("settings");
+                        return;
+                      }
+                      setConfirmToggle({
+                        key: sw.key,
+                        nextVal: !sw.value,
+                        title: `${!sw.value ? "Turn on" : "Turn off"} ${sw.label}?`,
+                        description: !sw.value
+                          ? `Enable ${sw.label.toLowerCase()} for newly arriving emails?`
+                          : `Pause ${sw.label.toLowerCase()}? You can turn it back on anytime.`,
+                      });
+                    }}
+                  >
+                    <span className="cli-switch-dot" />
+                  </button>
+                </div>
+              );
+            })}
 
             {/* Direct Home Access: Include To-Do List on WhatsApp */}
             <div

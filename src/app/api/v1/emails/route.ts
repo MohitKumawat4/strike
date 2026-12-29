@@ -16,6 +16,10 @@ import {
   shorten_clean_text,
 } from "@/shared/email-sanitizer";
 import type { ClientEmailItem } from "@/shared/types";
+import {
+  format_mailbox_display_name,
+  sanitize_mailbox_settings_map,
+} from "@/shared/labels";
 
 const first = <T,>(v: T | T[] | null | undefined): T | undefined =>
   Array.isArray(v) ? v[0] : v ?? undefined;
@@ -61,12 +65,26 @@ export async function GET(request: Request) {
   try {
     const db = createSupabaseAdminClient();
 
-    // Fetch user's mailbox map so each email displays its friendly mailbox address
-    const { data: accounts } = await db
-      .from("email_accounts")
-      .select("id, email_address")
-      .eq("user_id", auth.user.id);
-    const accountMap = new Map((accounts || []).map((a) => [a.id, a.email_address]));
+    // Fetch user's mailbox map + custom display labels (emoji, number, name)
+    const [{ data: accounts }, { data: settings_row }] = await Promise.all([
+      db.from("email_accounts").select("id, email_address").eq("user_id", auth.user.id),
+      db
+        .from("user_settings")
+        .select("notification_preferences")
+        .eq("user_id", auth.user.id)
+        .maybeSingle(),
+    ]);
+    const mailbox_settings = sanitize_mailbox_settings_map(
+      (settings_row?.notification_preferences as Record<string, unknown> | null)?.mailbox_settings,
+    );
+    const accountMap = new Map(
+      (accounts || []).map((a) => [
+        a.id,
+        format_mailbox_display_name(a.email_address, mailbox_settings[a.id], {
+          include_email: true,
+        }),
+      ]),
+    );
 
     let query = db
       .from("email_messages")

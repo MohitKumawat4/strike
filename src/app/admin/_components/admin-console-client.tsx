@@ -95,16 +95,205 @@ import type {
 
 type AdminTab =
   | "overview"
+  | "activity"
   | "traffic_ai"
   | "expenses"
   | "users"
   | "admins"
   | "error_logs"
   | "notices"
+  | "email_broadcasts"
   | "whatsapp_templates"
   | "plans"
   | "visitors_logs"
   | "settings";
+
+type AdminActivityItem = {
+  id: string;
+  kind: "new_user" | "sign_in" | "mailbox_connected" | "trial_exhausted" | "feedback";
+  title: string;
+  detail: string;
+  user_id: string | null;
+  user_name: string;
+  user_email: string;
+  meta_badge?: string;
+  occurred_at: string;
+};
+
+type CollectedEmailContact = {
+  email: string;
+  name: string;
+  sources: Array<"account" | "mailbox" | "feedback">;
+  user_id: string | null;
+  account_status: "active" | "suspended" | "visitor";
+  trial_state: "active_trial" | "completed_trial" | "no_account";
+  trial_days_left: number | null;
+  trial_used: number | null;
+  trial_limit: number | null;
+  has_whatsapp: boolean;
+  whatsapp_destination: string | null;
+  whatsapp_window_open?: boolean;
+  mailbox_count: number;
+  has_feedback: boolean;
+  latest_feedback_rating: number | null;
+  collected_at: string;
+  last_login_at: string | null;
+};
+
+type EmailBroadcastSegment =
+  | "all"
+  | "accounts"
+  | "has_whatsapp"
+  | "active_trial"
+  | "completed_trial"
+  | "no_whatsapp"
+  | "no_mailbox"
+  | "feedback"
+  | "connected_mailboxes";
+
+type WhatsAppCampaignHistoryItem = {
+  id: string;
+  sent_at: string;
+  sent_by: string;
+  subject: string;
+  body?: string;
+  category: string;
+  segment_label: string;
+  recipient_count: number;
+  sent_count: number;
+  failed_count: number;
+  free_window_count: number;
+  template_fallback_count: number;
+};
+
+const WA_BROADCAST_PRESETS: Array<{
+  label: string;
+  segment: EmailBroadcastSegment;
+  category: "beta_extension" | "offer" | "announcement" | "notice";
+  title: string;
+  body: string;
+}> = [
+  {
+    label: "Unlock +7d Beta Pass (Feedback)",
+    segment: "completed_trial",
+    category: "beta_extension",
+    title: "Early Access Beta Perk: +7 Free Days",
+    body: "Hi {{name}}, as one of our Early Access Beta Users, you can unlock +7 extra free days (150 more emails) on your same Strike account!\n\nJust open your dashboard at https://strike.mohitkumawat.in/dashboard and share 30 seconds of quick feedback with the Strike Team.",
+  },
+  {
+    label: "Beta Launch Offer",
+    segment: "has_whatsapp",
+    category: "offer",
+    title: "Special Early Access Beta Offer",
+    body: "Hi {{name}}, thank you for being an Early Access Beta User on Strike! Our upcoming monthly plans are launching soon with a special Beta User offer.\n\nOpen https://strike.mohitkumawat.in/dashboard anytime to view your account.",
+  },
+  {
+    label: "New Features Live",
+    segment: "has_whatsapp",
+    category: "announcement",
+    title: "New Upgrades Live on Strike",
+    body: "Hi {{name}}, new updates are live on Strike:\n• Connect Gmail, Outlook, Hostinger, Zoho & Yahoo mailboxes\n• Rename mailboxes with custom numbers & emojis\n• Mark VIP senders so important emails are never missed\n\nTry them at https://strike.mohitkumawat.in/dashboard",
+  },
+  {
+    label: "Official Service Notice",
+    segment: "has_whatsapp",
+    category: "notice",
+    title: "Quick Update from Strike Team",
+    body: "Hi {{name}}, we have deployed performance upgrades so your email summaries and WhatsApp alerts arrive even faster. Your connected mailboxes and rules remain completely safe.",
+  },
+];
+
+type EmailCampaignHistoryItem = {
+  id: string;
+  sent_at: string;
+  sent_by: string;
+  subject: string;
+  category: string;
+  eyebrow?: string;
+  heading?: string;
+  body?: string;
+  cta_label?: string;
+  cta_url?: string;
+  footer_note?: string;
+  segment_label: string;
+  recipient_count: number;
+  sent_count: number;
+  failed_count: number;
+  sample_recipients: string[];
+};
+
+type SavedBroadcastTemplate = {
+  id: string;
+  channel: "email" | "whatsapp";
+  name: string;
+  category: string;
+  eyebrow?: string;
+  subject: string;
+  heading?: string;
+  body: string;
+  cta_label?: string;
+  cta_url?: string;
+  footer_note?: string;
+  default_segment?: string;
+  created_at: string;
+};
+
+const EMAIL_BROADCAST_PRESETS: Array<{
+  label: string;
+  segment: EmailBroadcastSegment;
+  category: "announcement" | "offer" | "notice" | "reminder";
+  eyebrow: string;
+  subject: string;
+  heading: string;
+  body: string;
+  cta_label: string;
+  cta_url: string;
+}> = [
+  {
+    label: "WhatsApp Setup Nudge",
+    segment: "no_whatsapp",
+    category: "reminder",
+    eyebrow: "QUICK SETUP",
+    subject: "Finish setting up WhatsApp summaries on Strike, {{name}}",
+    heading: "Your inbox is ready — add your WhatsApp number",
+    body: "Hi {{name}},\n\nYou have already created your Strike account, and you are just one step away from receiving clean email summaries right on WhatsApp.\n\nOpen your Settings tab, save your WhatsApp number, and Strike will automatically skip spam and send you short summaries of every important email.",
+    cta_label: "Add WhatsApp Number",
+    cta_url: "https://strike.mohitkumawat.in/dashboard",
+  },
+  {
+    label: "Trial Ending / Special Offer",
+    segment: "completed_trial",
+    category: "offer",
+    eyebrow: "EARLY ACCESS OFFER",
+    subject: "Your Strike 7-day trial & early-bird offer, {{name}}",
+    heading: "Thank you for trying Strike",
+    body: "Hi {{name}},\n\nThank you for trying Strike during our launch trial! We are finalizing our upcoming monthly plans and would love to keep your inbox quiet and organized.\n\nReply directly to this email if you would like an extra 7-day extension or early-bird access as soon as paid plans go live.",
+    cta_label: "Open Your Dashboard",
+    cta_url: "https://strike.mohitkumawat.in/dashboard",
+  },
+  {
+    label: "Product Announcement",
+    segment: "all",
+    category: "announcement",
+    eyebrow: "WHAT'S NEW IN STRIKE",
+    subject: "New in Strike: Company Mailboxes, VIP Rescue & Custom Labels",
+    heading: "Connect any work mailbox and customize every alert",
+    body: "Hi {{name}},\n\nWe just rolled out major upgrades to Strike based on your feedback:\n\n• Connect Gmail, Microsoft 365, Hostinger, Zoho, Yahoo, and company domains\n• Rename and tag each mailbox with custom numbers and emojis\n• Mark VIP contacts so important messages are never missed\n\nLog in to try the new updates today.",
+    cta_label: "Explore What's New",
+    cta_url: "https://strike.mohitkumawat.in/dashboard",
+  },
+  {
+    label: "Important Notice",
+    segment: "accounts",
+    category: "notice",
+    eyebrow: "IMPORTANT NOTICE",
+    subject: "Important service update from Strike",
+    heading: "Scheduled improvement to keep Strike fast",
+    body: "Hi {{name}},\n\nWe are rolling out a quick behind-the-scenes improvement to make your email summaries and WhatsApp alerts even faster.\n\nYour connected mailboxes and preferences remain completely safe — no action is needed on your side.",
+    cta_label: "Check Dashboard",
+    cta_url: "https://strike.mohitkumawat.in/dashboard",
+  },
+];
 
 type WhatsAppTemplateButtonDraft = {
   type: "QUICK_REPLY" | "URL";
@@ -430,6 +619,7 @@ type OverviewPayload = {
     visitor_devices: Array<{ device: string; count: number }>;
   };
   mailboxes?: MailboxHealthRow[];
+  recent_activities?: AdminActivityItem[];
   mini_app_votes?: Array<{ id: string; label: string; votes: number; pct: number }>;
   mini_app_voters?: number;
   recent_visitors: SiteVisitorRecord[];
@@ -528,6 +718,28 @@ export function AdminConsoleClient({
   const isSuperAdmin = initialProfile.role === "super_admin";
 
   const [tab, setTab] = useState<AdminTab>("overview");
+  const [activityFilter, setActivityFilter] = useState<
+    "all" | "users" | "mailbox_connected" | "trial_exhausted" | "feedback"
+  >("all");
+  const [activitySeenAt, setActivitySeenAt] = useState<number>(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = window.localStorage.getItem("strike_admin_activity_seen_at");
+    const parsed = raw ? Number(raw) : 0;
+    if (Number.isFinite(parsed) && parsed > 0) {
+      setActivitySeenAt(parsed);
+    }
+  }, []);
+
+  function openActivityPage() {
+    setTab("activity");
+    const nowTs = Date.now();
+    setActivitySeenAt(nowTs);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("strike_admin_activity_seen_at", String(nowTs));
+    }
+  }
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -535,6 +747,65 @@ export function AdminConsoleClient({
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [admins, setAdmins] = useState<UserProfile[]>([]);
   const [errorLogs, setErrorLogs] = useState<AdminErrorLogItem[]>([]);
+
+  // Super Admin Email & Official Strike WhatsApp Broadcasts state
+  const [broadcastChannel, setBroadcastChannel] = useState<"email" | "whatsapp">("email");
+  const [ebLoading, setEbLoading] = useState(false);
+  const [ebSending, setEbSending] = useState(false);
+  const [ebTesting, setEbTesting] = useState(false);
+  const [waBroadcastSending, setWaBroadcastSending] = useState(false);
+  const [ebContacts, setEbContacts] = useState<CollectedEmailContact[]>([]);
+  const [ebCampaigns, setEbCampaigns] = useState<EmailCampaignHistoryItem[]>([]);
+  const [waCampaigns, setWaCampaigns] = useState<WhatsAppCampaignHistoryItem[]>([]);
+  const [savedTemplates, setSavedTemplates] = useState<SavedBroadcastTemplate[]>([]);
+  const [newTemplateName, setNewTemplateName] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [ebSummary, setEbSummary] = useState({
+    all: 0,
+    accounts: 0,
+    has_whatsapp: 0,
+    active_trial: 0,
+    completed_trial: 0,
+    no_whatsapp: 0,
+    no_mailbox: 0,
+    feedback: 0,
+    connected_mailboxes: 0,
+  });
+  const [ebSmtpConfigured, setEbSmtpConfigured] = useState(false);
+  const [ebSmtpFrom, setEbSmtpFrom] = useState("");
+  const [waApiConfigured, setWaApiConfigured] = useState(false);
+  const [waBroadcastAllowTemplate, setWaBroadcastAllowTemplate] = useState(true);
+  const [waBroadcastDraft, setWaBroadcastDraft] = useState<{
+    category: "beta_extension" | "offer" | "announcement" | "notice";
+    title: string;
+    body: string;
+  }>({
+    category: "beta_extension",
+    title: WA_BROADCAST_PRESETS[0].title,
+    body: WA_BROADCAST_PRESETS[0].body,
+  });
+  const [ebSegment, setEbSegment] = useState<EmailBroadcastSegment>("all");
+  const [ebSearch, setEbSearch] = useState("");
+  const [ebSelectedEmails, setEbSelectedEmails] = useState<string[]>([]);
+  const [ebDraft, setEbDraft] = useState<{
+    category: "announcement" | "offer" | "notice" | "reminder";
+    eyebrow: string;
+    subject: string;
+    heading: string;
+    body: string;
+    cta_label: string;
+    cta_url: string;
+    footer_note: string;
+  }>({
+    category: "announcement",
+    eyebrow: "STRIKE UPDATE",
+    subject: "Quick update from Strike, {{name}}",
+    heading: "Stay in the loop with Strike",
+    body: "Hi {{name}},\n\nWe have a quick update for you from the Strike team.\n\nLet us know if you have any questions — simply reply to this email anytime.",
+    cta_label: "Open Dashboard",
+    cta_url: "https://strike.mohitkumawat.in/dashboard",
+    footer_note: "You are receiving this email because your address was registered or shared with Strike.",
+  });
 
   // Filters & search state
   const [userSearch, setUserSearch] = useState("");
@@ -715,6 +986,37 @@ export function AdminConsoleClient({
     }
   }, [isSuperAdmin]);
 
+  const loadEmailBroadcastData = useCallback(async () => {
+    if (!isSuperAdmin) return;
+    setEbLoading(true);
+    try {
+      const res = await fetch("/api/admin/notifications", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        contacts?: CollectedEmailContact[];
+        summary?: typeof ebSummary;
+        campaigns?: EmailCampaignHistoryItem[];
+        whatsapp_campaigns?: WhatsAppCampaignHistoryItem[];
+        saved_templates?: SavedBroadcastTemplate[];
+        smtp_configured?: boolean;
+        smtp_from?: string;
+        whatsapp_configured?: boolean;
+      };
+      if (data.contacts) setEbContacts(data.contacts);
+      if (data.summary) setEbSummary(data.summary);
+      if (data.campaigns) setEbCampaigns(data.campaigns);
+      if (data.whatsapp_campaigns) setWaCampaigns(data.whatsapp_campaigns);
+      if (data.saved_templates) setSavedTemplates(data.saved_templates);
+      setEbSmtpConfigured(Boolean(data.smtp_configured));
+      setEbSmtpFrom(data.smtp_from || "");
+      setWaApiConfigured(Boolean(data.whatsapp_configured));
+    } catch {
+      showNotice("Could not load collected email contacts.", "error");
+    } finally {
+      setEbLoading(false);
+    }
+  }, [isSuperAdmin]);
+
   useEffect(() => {
     void loadAll(false);
   }, [loadAll]);
@@ -726,7 +1028,293 @@ export function AdminConsoleClient({
     if (tab === "whatsapp_templates" && isSuperAdmin) {
       void loadMetaTemplates();
     }
-  }, [tab, loadErrorLogs, loadMetaTemplates, isSuperAdmin]);
+    if (tab === "email_broadcasts" && isSuperAdmin) {
+      void loadEmailBroadcastData();
+    }
+  }, [tab, loadErrorLogs, loadMetaTemplates, loadEmailBroadcastData, isSuperAdmin]);
+
+  const ebFilteredContacts = useMemo(() => {
+    const q = ebSearch.trim().toLowerCase();
+    return ebContacts.filter((c) => {
+      if (ebSegment === "accounts" && !c.sources.includes("account")) return false;
+      if (ebSegment === "has_whatsapp" && !(c.sources.includes("account") && c.has_whatsapp)) return false;
+      if (ebSegment === "active_trial" && !(c.sources.includes("account") && c.trial_state === "active_trial")) return false;
+      if (ebSegment === "completed_trial" && !(c.sources.includes("account") && c.trial_state === "completed_trial")) return false;
+      if (ebSegment === "no_whatsapp" && !(c.sources.includes("account") && !c.has_whatsapp)) return false;
+      if (ebSegment === "no_mailbox" && !(c.sources.includes("account") && c.mailbox_count === 0)) return false;
+      if (ebSegment === "feedback" && !c.has_feedback) return false;
+      if (ebSegment === "connected_mailboxes" && !c.sources.includes("mailbox")) return false;
+      if (q && !c.email.toLowerCase().includes(q) && !c.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [ebContacts, ebSegment, ebSearch]);
+
+  function applyEmailSegmentAndSelect(seg: EmailBroadcastSegment) {
+    setEbSegment(seg);
+    const matched = ebContacts
+      .filter((c) => {
+        if (seg === "accounts") return c.sources.includes("account");
+        if (seg === "has_whatsapp") return c.sources.includes("account") && c.has_whatsapp;
+        if (seg === "active_trial") return c.sources.includes("account") && c.trial_state === "active_trial";
+        if (seg === "completed_trial") return c.sources.includes("account") && c.trial_state === "completed_trial";
+        if (seg === "no_whatsapp") return c.sources.includes("account") && !c.has_whatsapp;
+        if (seg === "no_mailbox") return c.sources.includes("account") && c.mailbox_count === 0;
+        if (seg === "feedback") return c.has_feedback;
+        if (seg === "connected_mailboxes") return c.sources.includes("mailbox");
+        return true;
+      })
+      .map((c) => c.email);
+    setEbSelectedEmails(matched);
+  }
+
+  async function executeOfficialWhatsAppBroadcast() {
+    if (waBroadcastDraft.title.trim().length < 2 || waBroadcastDraft.body.trim().length < 5) {
+      showNotice("Please enter a WhatsApp title and message body first.", "error");
+      return;
+    }
+    const selectedSet = new Set(ebSelectedEmails);
+    const targets = ebContacts
+      .filter((c) => selectedSet.has(c.email) && c.has_whatsapp && c.whatsapp_destination)
+      .map((c) => ({
+        user_id: c.user_id,
+        email: c.email,
+        name: c.name,
+        phone: c.whatsapp_destination!,
+      }));
+
+    if (targets.length === 0) {
+      showNotice("None of your selected contacts have a connected WhatsApp number yet.", "error");
+      return;
+    }
+
+    setWaBroadcastSending(true);
+    try {
+      const segLabels: Record<EmailBroadcastSegment, string> = {
+        all: "All Collected Contacts",
+        accounts: "All Registered Accounts",
+        has_whatsapp: "Connected WhatsApp Users",
+        active_trial: "Active Trial Users",
+        completed_trial: "Completed / Expired Trial",
+        no_whatsapp: "No WhatsApp Linked",
+        no_mailbox: "No Mailbox Connected",
+        feedback: "Feedback Submitters",
+        connected_mailboxes: "Connected Mailboxes",
+      };
+      const res = await fetch("/api/admin/whatsapp-templates", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipients: targets,
+          category: waBroadcastDraft.category,
+          title: waBroadcastDraft.title,
+          body: waBroadcastDraft.body,
+          segment_label: `${segLabels[ebSegment]} (${targets.length})`,
+          allow_template_fallback: waBroadcastAllowTemplate,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        sent_count?: number;
+        free_window_count?: number;
+        template_fallback_count?: number;
+        failed_count?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        showNotice(data.error || "Could not send official Strike WhatsApp broadcast.", "error");
+        return;
+      }
+      showNotice(
+        `Sent via Official Strike WhatsApp to ${data.sent_count || 0} number${data.sent_count === 1 ? "" : "s"} (${data.free_window_count || 0} free in-window · ${data.template_fallback_count || 0} utility template${data.failed_count ? ` · ${data.failed_count} failed` : ""}).`,
+        data.failed_count && !data.sent_count ? "error" : "success",
+      );
+      void loadEmailBroadcastData();
+    } catch {
+      showNotice("Network error while sending official WhatsApp broadcast.", "error");
+    } finally {
+      setWaBroadcastSending(false);
+    }
+  }
+
+  async function saveCurrentAsTemplate(channel: "email" | "whatsapp") {
+    const trimmedName = newTemplateName.trim();
+    if (trimmedName.length < 2) {
+      showNotice("Enter a short name for your saved template first (e.g. 'Weekend Beta Offer').", "error");
+      return;
+    }
+    const payload =
+      channel === "email"
+        ? {
+            action: "save_template",
+            channel: "email",
+            name: trimmedName,
+            category: ebDraft.category,
+            eyebrow: ebDraft.eyebrow,
+            subject: ebDraft.subject,
+            heading: ebDraft.heading,
+            body: ebDraft.body,
+            cta_label: ebDraft.cta_label,
+            cta_url: ebDraft.cta_url,
+            footer_note: ebDraft.footer_note,
+            default_segment: ebSegment,
+          }
+        : {
+            action: "save_template",
+            channel: "whatsapp",
+            name: trimmedName,
+            category: waBroadcastDraft.category,
+            subject: waBroadcastDraft.title,
+            body: waBroadcastDraft.body,
+            default_segment: ebSegment,
+          };
+
+    if (!payload.subject.trim() || payload.body.trim().length < 5) {
+      showNotice("Fill in the title/subject and message body before saving as a template.", "error");
+      return;
+    }
+
+    setSavingTemplate(true);
+    try {
+      const res = await fetch("/api/admin/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        showNotice("Could not save template right now.", "error");
+        return;
+      }
+      setNewTemplateName("");
+      showNotice(`Saved reusable ${channel === "whatsapp" ? "WhatsApp" : "Email"} template "${trimmedName}"!`);
+      void loadEmailBroadcastData();
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
+
+  async function deleteSavedTemplate(templateId: string) {
+    const res = await fetch("/api/admin/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete_template", template_id: templateId }),
+    });
+    if (res.ok) {
+      setSavedTemplates((prev) => prev.filter((t) => t.id !== templateId));
+      showNotice("Removed saved template.");
+    }
+  }
+
+  function loadSavedTemplate(tpl: SavedBroadcastTemplate) {
+    if (tpl.channel === "whatsapp") {
+      setBroadcastChannel("whatsapp");
+      setWaBroadcastDraft({
+        category:
+          tpl.category === "beta_extension" ||
+          tpl.category === "offer" ||
+          tpl.category === "notice"
+            ? tpl.category
+            : "announcement",
+        title: tpl.subject,
+        body: tpl.body,
+      });
+    } else {
+      setBroadcastChannel("email");
+      setEbDraft((prev) => ({
+        ...prev,
+        category:
+          tpl.category === "offer" || tpl.category === "notice" || tpl.category === "reminder"
+            ? tpl.category
+            : "announcement",
+        eyebrow: tpl.eyebrow || prev.eyebrow,
+        subject: tpl.subject,
+        heading: tpl.heading || tpl.subject,
+        body: tpl.body,
+        cta_label: tpl.cta_label ?? "",
+        cta_url: tpl.cta_url ?? "",
+        footer_note: tpl.footer_note || prev.footer_note,
+      }));
+    }
+    showNotice(`Loaded template "${tpl.name}" into editor.`);
+  }
+
+  async function executeEmailBroadcast(isTest: boolean) {
+    if (ebDraft.subject.trim().length < 2 || ebDraft.heading.trim().length < 2 || ebDraft.body.trim().length < 5) {
+      showNotice("Please enter a subject, headline, and message body before sending.", "error");
+      return;
+    }
+    const contactByEmail = new Map(ebContacts.map((c) => [c.email, c]));
+    const recipients = isTest
+      ? [{ email: initialProfile.email, name: initialProfile.full_name || initialProfile.email.split("@")[0] }]
+      : ebSelectedEmails.map((em) => ({
+          email: em,
+          name: contactByEmail.get(em)?.name || em.split("@")[0],
+        }));
+
+    if (recipients.length === 0) {
+      showNotice("Select at least one recipient email first.", "error");
+      return;
+    }
+
+    if (isTest) setEbTesting(true);
+    else setEbSending(true);
+
+    try {
+      const segLabels: Record<EmailBroadcastSegment, string> = {
+        all: "All Collected Contacts",
+        accounts: "All Registered Accounts",
+        has_whatsapp: "Connected WhatsApp Users",
+        active_trial: "Active Trial Users",
+        completed_trial: "Completed / Expired Trial",
+        no_whatsapp: "No WhatsApp Linked",
+        no_mailbox: "No Mailbox Connected",
+        feedback: "Feedback Submitters",
+        connected_mailboxes: "Connected Mailboxes",
+      };
+      const res = await fetch("/api/admin/notifications", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipients,
+          category: ebDraft.category,
+          eyebrow: ebDraft.eyebrow,
+          subject: ebDraft.subject,
+          heading: ebDraft.heading,
+          body: ebDraft.body,
+          cta_label: ebDraft.cta_label,
+          cta_url: ebDraft.cta_url,
+          footer_note: ebDraft.footer_note,
+          segment_label: `${segLabels[ebSegment]} (${recipients.length})`,
+          is_test: isTest,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        sent_count?: number;
+        failed_count?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        showNotice(data.error || "Could not send email via SMTP.", "error");
+        return;
+      }
+      if (isTest) {
+        showNotice(`Test email sent to ${initialProfile.email}! Check your inbox.`);
+      } else {
+        showNotice(
+          data.failed_count
+            ? `Broadcast sent to ${data.sent_count} contacts (${data.failed_count} failed).`
+            : `Email broadcast sent to ${data.sent_count} contact${data.sent_count === 1 ? "" : "s"}!`,
+          data.failed_count && !data.sent_count ? "error" : "success",
+        );
+        void loadEmailBroadcastData();
+      }
+    } catch {
+      showNotice("Network error while sending email broadcast.", "error");
+    } finally {
+      setEbTesting(false);
+      setEbSending(false);
+    }
+  }
 
   async function handleGenerateWaTemplate(overridePrompt?: string, overrideCategory?: "UTILITY" | "MARKETING" | "AUTHENTICATION") {
     const promptToUse = (overridePrompt ?? waPrompt).trim();
@@ -966,6 +1554,13 @@ export function AdminConsoleClient({
       items: [
         { key: "notices", label: "Notices & Inbox", icon: Megaphone },
         {
+          key: "email_broadcasts",
+          label: "Email & WA Broadcasts",
+          icon: Mail,
+          superOnly: true,
+          badge: ebSummary.all || undefined,
+        },
+        {
           key: "whatsapp_templates",
           label: "WhatsApp Templates",
           icon: MessageSquare,
@@ -982,9 +1577,19 @@ export function AdminConsoleClient({
     },
   ];
 
-  const activeNavMeta = navGroups
-    .flatMap((g) => g.items)
-    .find((item) => item.key === tab) || { label: "Overview" };
+  const activeNavMeta =
+    tab === "activity"
+      ? { label: "Recent Activity & Alerts" }
+      : navGroups
+          .flatMap((g) => g.items)
+          .find((item) => item.key === tab) || { label: "Overview" };
+
+  const recentActivities = overview?.recent_activities || [];
+  const unreadActivityCount = useMemo(() => {
+    if (!recentActivities.length) return 0;
+    if (!activitySeenAt) return Math.min(recentActivities.length, 99);
+    return recentActivities.filter((ev) => Date.parse(ev.occurred_at) > activitySeenAt).length;
+  }, [recentActivities, activitySeenAt]);
 
   const isDark = mounted && resolvedTheme === "dark";
   const chartGridColor = isDark ? "rgba(180, 192, 167, 0.14)" : "rgba(80, 107, 56, 0.12)";
@@ -1711,6 +2316,43 @@ export function AdminConsoleClient({
             <button
               type="button"
               className="adm-icon-btn"
+              onClick={openActivityPage}
+              aria-label="Open recent platform activity and alerts"
+              title="Recent activity: new users, sign-ins, connected mailboxes & exhausted trials"
+              style={{
+                position: "relative",
+                borderColor: tab === "activity" ? "var(--brand-plum)" : undefined,
+                background: tab === "activity" ? "var(--surface-muted)" : undefined,
+              }}
+            >
+              <Bell size={15} />
+              {unreadActivityCount > 0 && (
+                <span
+                  style={{
+                    position: "absolute",
+                    top: -5,
+                    right: -5,
+                    minWidth: 18,
+                    height: 18,
+                    padding: "0 5px",
+                    borderRadius: 999,
+                    background: "#c2544a",
+                    color: "#ffffff",
+                    fontSize: 10.5,
+                    fontWeight: 800,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    boxShadow: "0 2px 6px rgba(0,0,0,0.22)",
+                  }}
+                >
+                  {unreadActivityCount > 99 ? "99+" : unreadActivityCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="adm-icon-btn"
               onClick={() => setTheme(isDark ? "light" : "dark")}
               aria-label="Toggle light and dark theme"
               title={isDark ? "Switch to light mode" : "Switch to dark mode"}
@@ -1756,6 +2398,167 @@ export function AdminConsoleClient({
           ) : (
             <>
               {/* ══════ TAB 1: OVERVIEW (EXECUTIVE COMMAND CENTER) ══════ */}
+              {/* ══════ TAB: RECENT ACTIVITY & ALERTS (NAVBAR NOTIFICATION BELL) ══════ */}
+              {tab === "activity" && (() => {
+                const filteredActivities = recentActivities.filter((ev) => {
+                  if (activityFilter === "all") return true;
+                  if (activityFilter === "users") return ev.kind === "new_user" || ev.kind === "sign_in";
+                  return ev.kind === activityFilter;
+                });
+                const countsByKind = {
+                  all: recentActivities.length,
+                  users: recentActivities.filter((e) => e.kind === "new_user" || e.kind === "sign_in").length,
+                  mailbox_connected: recentActivities.filter((e) => e.kind === "mailbox_connected").length,
+                  trial_exhausted: recentActivities.filter((e) => e.kind === "trial_exhausted").length,
+                  feedback: recentActivities.filter((e) => e.kind === "feedback").length,
+                };
+                return (
+                  <>
+                    <div className="adm-page-head">
+                      <div>
+                        <h1 className="adm-page-title">Recent Activity &amp; Alerts</h1>
+                        <p className="adm-page-sub">
+                          Live stream of new user onboarding, sign-ins, connected mailboxes, exhausted free trials, and user feedback.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="adm-btn"
+                        disabled={refreshing}
+                        onClick={() => void loadAll(true)}
+                      >
+                        <RefreshCw size={14} className={refreshing ? "adm-spin" : ""} />
+                        <span>Refresh Feed</span>
+                      </button>
+                    </div>
+
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 }}>
+                      {(
+                        [
+                          ["all", "All Activity", countsByKind.all],
+                          ["users", "New Users & Sign-Ins", countsByKind.users],
+                          ["mailbox_connected", "Mailboxes Connected", countsByKind.mailbox_connected],
+                          ["trial_exhausted", "Trial Exhausted", countsByKind.trial_exhausted],
+                          ["feedback", "Feedback", countsByKind.feedback],
+                        ] as const
+                      ).map(([key, label, count]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={activityFilter === key ? "adm-btn adm-btn-primary" : "adm-btn"}
+                          style={{ padding: "6px 12px", fontSize: 12 }}
+                          onClick={() => setActivityFilter(key)}
+                        >
+                          <span>{label}</span>
+                          <span style={{ opacity: 0.85, fontWeight: 800 }}>({count})</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <section className="adm-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      {filteredActivities.length === 0 ? (
+                        <p style={{ margin: 0, fontSize: 13, color: "var(--muted)", textAlign: "center", padding: 28 }}>
+                          No recent activity recorded in this category yet.
+                        </p>
+                      ) : (
+                        filteredActivities.map((ev) => {
+                          const pillClass =
+                            ev.kind === "trial_exhausted"
+                              ? "adm-pill-err"
+                              : ev.kind === "mailbox_connected"
+                                ? "adm-pill-ok"
+                                : ev.kind === "feedback"
+                                  ? "adm-pill-warn"
+                                  : "adm-pill-muted";
+                          const IconComp =
+                            ev.kind === "trial_exhausted"
+                              ? AlertTriangle
+                              : ev.kind === "mailbox_connected"
+                                ? Mail
+                                : ev.kind === "feedback"
+                                  ? Star
+                                  : Users;
+
+                          return (
+                            <div
+                              key={ev.id}
+                              style={{
+                                padding: "13px 15px",
+                                borderRadius: 11,
+                                border: "1px solid var(--line)",
+                                background: "var(--surface-muted)",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: 12,
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "flex-start", gap: 11, minWidth: 0, flex: 1 }}>
+                                <span
+                                  style={{
+                                    width: 34,
+                                    height: 34,
+                                    borderRadius: 9,
+                                    background: "var(--surface)",
+                                    border: "1px solid var(--line)",
+                                    display: "grid",
+                                    placeItems: "center",
+                                    flexShrink: 0,
+                                    color: ev.kind === "trial_exhausted" ? "#b83b31" : "var(--ink)",
+                                  }}
+                                >
+                                  <IconComp size={16} />
+                                </span>
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                                    <strong style={{ fontSize: 13.5, color: "var(--ink)" }}>{ev.title}</strong>
+                                    {ev.meta_badge && (
+                                      <span className={`adm-pill ${pillClass}`}>{ev.meta_badge}</span>
+                                    )}
+                                  </div>
+                                  <div style={{ fontSize: 12.5, color: "var(--muted)", marginTop: 3 }}>
+                                    {ev.detail}
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 4, display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                    <Clock size={11} />
+                                    <span>
+                                      {new Date(ev.occurred_at).toLocaleString("en-IN", {
+                                        day: "2-digit",
+                                        month: "short",
+                                        year: "numeric",
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                        hour12: true,
+                                      })}{" "}
+                                      ({format_relative_time(ev.occurred_at)})
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {ev.user_id && (
+                                <button
+                                  type="button"
+                                  className="adm-btn"
+                                  style={{ padding: "6px 11px", fontSize: 12, flexShrink: 0 }}
+                                  onClick={() => {
+                                    setTab("users");
+                                    void openUserDossier(ev.user_id!);
+                                  }}
+                                >
+                                  <span>{ev.kind === "trial_exhausted" ? "Inspect / Grant +7d →" : "Inspect User →"}</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </section>
+                  </>
+                );
+              })()}
+
               {tab === "overview" && overview && (
                 <>
                   <div className="adm-page-head">
@@ -3943,6 +4746,1100 @@ export function AdminConsoleClient({
                   </section>
                 </>
               )}
+
+              {/* ══════ TAB: EMAIL BROADCASTS STUDIO (SUPER ADMIN — SMTP NODEMAILER) ══════ */}
+              {tab === "email_broadcasts" && isSuperAdmin && (() => {
+                const selectedSet = new Set(ebSelectedEmails);
+                const firstSelected = ebContacts.find((c) => selectedSet.has(c.email)) || ebContacts[0];
+                const sampleFirstName = (firstSelected?.name || "Mohit").split(/\s+/)[0] || "Mohit";
+                const previewSubject = ebDraft.subject.replace(/\{\{\s*name\s*\}\}/gi, sampleFirstName);
+                const previewHeading = ebDraft.heading.replace(/\{\{\s*name\s*\}\}/gi, sampleFirstName);
+                const previewBody = ebDraft.body.replace(/\{\{\s*name\s*\}\}/gi, sampleFirstName);
+                const previewEyebrow =
+                  ebDraft.eyebrow.trim() ||
+                  (ebDraft.category === "offer"
+                    ? "SPECIAL OFFER"
+                    : ebDraft.category === "notice"
+                      ? "IMPORTANT NOTICE"
+                      : ebDraft.category === "reminder"
+                        ? "QUICK REMINDER"
+                        : "STRIKE UPDATE");
+                const previewParagraphs = previewBody
+                  .split(/\n{2,}/)
+                  .map((p) => p.trim())
+                  .filter(Boolean);
+
+                const segmentChips: Array<{ key: EmailBroadcastSegment; label: string; count: number }> = [
+                  { key: "all", label: "All Collected", count: ebSummary.all },
+                  { key: "accounts", label: "All Accounts", count: ebSummary.accounts },
+                  { key: "has_whatsapp", label: "Connected WhatsApp", count: ebSummary.has_whatsapp },
+                  { key: "active_trial", label: "Active Trial", count: ebSummary.active_trial },
+                  { key: "completed_trial", label: "Trial Completed", count: ebSummary.completed_trial },
+                  { key: "no_whatsapp", label: "No WhatsApp Yet", count: ebSummary.no_whatsapp },
+                  { key: "no_mailbox", label: "No Mailbox Yet", count: ebSummary.no_mailbox },
+                  { key: "feedback", label: "Feedback Emails", count: ebSummary.feedback },
+                  { key: "connected_mailboxes", label: "Connected Mailboxes", count: ebSummary.connected_mailboxes },
+                ];
+
+                const selectedWithWa = ebContacts.filter(
+                  (c) => selectedSet.has(c.email) && c.has_whatsapp && c.whatsapp_destination,
+                );
+                const selectedWaInWindow = selectedWithWa.filter((c) => c.whatsapp_window_open).length;
+                const selectedWaClosed = selectedWithWa.length - selectedWaInWindow;
+                const waPreviewTitle = waBroadcastDraft.title.replace(/\{\{\s*name\s*\}\}/gi, sampleFirstName);
+                const waPreviewBody = waBroadcastDraft.body.replace(/\{\{\s*name\s*\}\}/gi, sampleFirstName);
+
+                return (
+                  <>
+                    <div className="adm-page-head">
+                      <div>
+                        <h1 className="adm-page-title">Email &amp; Official Strike WhatsApp Broadcasts</h1>
+                        <p className="adm-page-sub">
+                          Draft offers, notices, and Beta User announcements from the Strike Team and send via SMTP Email or the official Strike WhatsApp number.
+                        </p>
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                        <div style={{ display: "inline-flex", padding: 3, borderRadius: 10, background: "var(--surface-muted)", border: "1px solid var(--line)" }}>
+                          <button
+                            type="button"
+                            className={broadcastChannel === "email" ? "adm-btn adm-btn-primary" : "adm-btn"}
+                            style={{ padding: "6px 12px", fontSize: 12, border: 0 }}
+                            onClick={() => setBroadcastChannel("email")}
+                          >
+                            <Mail size={13} />
+                            <span>Email (SMTP)</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={broadcastChannel === "whatsapp" ? "adm-btn adm-btn-primary" : "adm-btn"}
+                            style={{ padding: "6px 12px", fontSize: 12, border: 0 }}
+                            onClick={() => {
+                              setBroadcastChannel("whatsapp");
+                              if (ebSelectedEmails.length === 0) {
+                                applyEmailSegmentAndSelect("has_whatsapp");
+                              }
+                            }}
+                          >
+                            <MessageSquare size={13} />
+                            <span>WhatsApp (Strike Official)</span>
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="adm-btn"
+                          disabled={ebLoading}
+                          onClick={() => void loadEmailBroadcastData()}
+                        >
+                          <RefreshCw size={14} className={ebLoading ? "animate-spin" : ""} />
+                          <span>{ebLoading ? "Refreshing…" : "Refresh Directory"}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Top KPI Strip */}
+                    <section className="adm-kpi-grid">
+                      <div className="adm-kpi-card">
+                        <div className="adm-kpi-head">
+                          <span>COLLECTED EMAILS</span>
+                          <Mail size={16} />
+                        </div>
+                        <div className="adm-kpi-val">{ebSummary.all}</div>
+                        <div className="adm-kpi-foot">
+                          {ebSummary.accounts} accounts · {ebSummary.feedback} feedback
+                        </div>
+                      </div>
+                      <div className="adm-kpi-card">
+                        <div className="adm-kpi-head">
+                          <span>ACTIVE TRIAL</span>
+                          <Sparkles size={16} />
+                        </div>
+                        <div className="adm-kpi-val">{ebSummary.active_trial}</div>
+                        <div className="adm-kpi-foot">{ebSummary.completed_trial} trial completed/ended</div>
+                      </div>
+                      <div
+                        className="adm-kpi-card"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => applyEmailSegmentAndSelect("no_whatsapp")}
+                        title="Click to filter & select users without WhatsApp"
+                      >
+                        <div className="adm-kpi-head">
+                          <span>NO WHATSAPP YET</span>
+                          <Phone size={16} />
+                        </div>
+                        <div className="adm-kpi-val">{ebSummary.no_whatsapp}</div>
+                        <div className="adm-kpi-foot">Click to target setup reminder →</div>
+                      </div>
+                      <div className="adm-kpi-card">
+                        <div className="adm-kpi-head">
+                          <span>SMTP TRANSPORT</span>
+                          <Send size={16} />
+                        </div>
+                        <div className="adm-kpi-val" style={{ fontSize: 18 }}>
+                          {ebSmtpConfigured ? "Ready" : "Not Set"}
+                        </div>
+                        <div className="adm-kpi-foot" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {ebSmtpFrom || "Configure SMTP_HOST/USER/PASS"}
+                        </div>
+                      </div>
+                    </section>
+
+                    {broadcastChannel === "whatsapp" ? (
+                      <>
+                        {/* Prewritten 1-Click Official Strike WhatsApp Messages */}
+                        <section className="adm-card" style={{ padding: "14px 16px" }}>
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, fontWeight: 700, color: "var(--ink)" }}>
+                              <Wand2 size={14} />
+                              <span>1-Click Prewritten Strike Team Messages:</span>
+                            </div>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                              {WA_BROADCAST_PRESETS.map((preset) => (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  className="adm-btn"
+                                  style={{ padding: "6px 11px", fontSize: 12 }}
+                                  onClick={() => {
+                                    setWaBroadcastDraft({
+                                      category: preset.category,
+                                      title: preset.title,
+                                      body: preset.body,
+                                    });
+                                    applyEmailSegmentAndSelect(preset.segment);
+                                  }}
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </section>
+
+                        {/* Side-by-Side Official Strike WhatsApp Composer + Live Chat Preview */}
+                        <section className="adm-grid-2" style={{ alignItems: "start" }}>
+                          <div className="adm-card" style={{ display: "flex", flexDirection: "column", gap: 13 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                              <h2 style={{ margin: 0, fontSize: 16, fontWeight: 750 }}>Official Strike WhatsApp Sender</h2>
+                              <span className="adm-pill adm-pill-ok">
+                                {selectedWithWa.length} WhatsApp number{selectedWithWa.length === 1 ? "" : "s"} ready
+                              </span>
+                            </div>
+
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              {(
+                                [
+                                  ["beta_extension", "Beta +7d Perk"],
+                                  ["offer", "Offer"],
+                                  ["announcement", "Announcement"],
+                                  ["notice", "Notice"],
+                                ] as const
+                              ).map(([cat, lbl]) => (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  className={waBroadcastDraft.category === cat ? "adm-btn adm-btn-primary" : "adm-btn"}
+                                  style={{ padding: "6px 12px", fontSize: 12 }}
+                                  onClick={() => setWaBroadcastDraft((d) => ({ ...d, category: cat }))}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div>
+                              <label className="adm-label">Message Header / Title (supports {"{{name}}"})</label>
+                              <input
+                                className="adm-input"
+                                value={waBroadcastDraft.title}
+                                maxLength={80}
+                                onChange={(e) => setWaBroadcastDraft((d) => ({ ...d, title: e.target.value }))}
+                                placeholder="Early Access Beta Perk: +7 Free Days"
+                              />
+                            </div>
+
+                            <div>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                                <label className="adm-label" style={{ margin: 0 }}>WhatsApp Message Body (signed automatically as — Strike Team)</label>
+                                <button
+                                  type="button"
+                                  className="adm-btn"
+                                  style={{ padding: "3px 8px", fontSize: 11 }}
+                                  onClick={() =>
+                                    setWaBroadcastDraft((d) => ({
+                                      ...d,
+                                      body: `${d.body}${d.body.endsWith(" ") || !d.body ? "" : " "}{{name}}`,
+                                    }))
+                                  }
+                                >
+                                  + Insert {"{{name}}"}
+                                </button>
+                              </div>
+                              <textarea
+                                className="adm-input"
+                                rows={7}
+                                maxLength={950}
+                                value={waBroadcastDraft.body}
+                                onChange={(e) => setWaBroadcastDraft((d) => ({ ...d, body: e.target.value }))}
+                                placeholder="Write your message or pick a 1-click preset above..."
+                                style={{ resize: "vertical", lineHeight: 1.55 }}
+                              />
+                            </div>
+
+                            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--ink)", cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                checked={waBroadcastAllowTemplate}
+                                onChange={(e) => setWaBroadcastAllowTemplate(e.target.checked)}
+                              />
+                              <span>
+                                Use Meta-approved Utility template when a user&apos;s 24h chat window is closed ({selectedWaInWindow} free in-window · {selectedWaClosed} template)
+                              </span>
+                            </label>
+
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
+                              <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                                Sent strictly from the official Strike WhatsApp Business number
+                              </span>
+                              <button
+                                type="button"
+                                className="adm-btn adm-btn-primary"
+                                disabled={waBroadcastSending || selectedWithWa.length === 0 || !waApiConfigured}
+                                onClick={() =>
+                                  setConfirmState({
+                                    open: true,
+                                    title: `Send Strike WhatsApp to ${selectedWithWa.length} user${selectedWithWa.length === 1 ? "" : "s"}?`,
+                                    description: `Title: "${waBroadcastDraft.title}". Delivery breakdown: ${selectedWaInWindow} free in-window message(s) + ${waBroadcastAllowTemplate ? selectedWaClosed : 0} approved Utility template(s) from the official Strike Business number (signed Strike Team).`,
+                                    onConfirm: async () => {
+                                      await executeOfficialWhatsAppBroadcast();
+                                    },
+                                  })
+                                }
+                              >
+                                <Send size={14} />
+                                <span>
+                                  {waBroadcastSending
+                                    ? "Sending via Strike WhatsApp…"
+                                    : `Send to ${selectedWithWa.length} WhatsApp User${selectedWithWa.length === 1 ? "" : "s"}`}
+                                </span>
+                              </button>
+                            </div>
+
+                            {/* Save Current WhatsApp Draft as Reusable 1-Click Template */}
+                            <div style={{ display: "flex", gap: 7, flexWrap: "wrap", paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+                              <input
+                                className="adm-input"
+                                style={{ flex: "1 1 200px" }}
+                                value={newTemplateName}
+                                maxLength={60}
+                                onChange={(e) => setNewTemplateName(e.target.value)}
+                                placeholder="Save this message as reusable template (name)…"
+                              />
+                              <button
+                                type="button"
+                                className="adm-btn"
+                                disabled={savingTemplate}
+                                onClick={() => void saveCurrentAsTemplate("whatsapp")}
+                              >
+                                <Plus size={14} />
+                                <span>{savingTemplate ? "Saving…" : "Save Template"}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Live Official Strike WhatsApp Preview */}
+                          <div className="adm-card" style={{ position: "sticky", top: 76, padding: 0, overflow: "hidden" }}>
+                            <div style={{ padding: "14px 18px", background: "#1e2821", color: "#f5f6f0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                <div style={{ width: 34, height: 34, borderRadius: "50%", background: "#d6f58a", color: "#1e2821", display: "grid", placeItems: "center", fontWeight: 900 }}>
+                                  S
+                                </div>
+                                <div>
+                                  <strong style={{ display: "block", fontSize: 13.5 }}>Strike Official</strong>
+                                  <span style={{ fontSize: 11.5, color: "#b4c0a7" }}>Official Business WhatsApp Preview</span>
+                                </div>
+                              </div>
+                              <span className="adm-pill adm-pill-ok">Strike Team</span>
+                            </div>
+                            <div style={{ padding: 20, background: "var(--surface-muted)" }}>
+                              <div
+                                style={{
+                                  maxWidth: 420,
+                                  background: "var(--surface)",
+                                  border: "1px solid var(--line)",
+                                  borderRadius: "4px 14px 14px 14px",
+                                  padding: "14px 16px",
+                                  fontSize: 13.5,
+                                  lineHeight: 1.55,
+                                  color: "var(--ink)",
+                                  boxShadow: "0 6px 18px rgba(0,0,0,0.06)",
+                                }}
+                              >
+                                <div style={{ fontWeight: 750, marginBottom: 8 }}>{waPreviewTitle || "Message Title"}</div>
+                                <div style={{ whiteSpace: "pre-line" }}>{waPreviewBody || "Pick a preset or type your message on the left."}</div>
+                                <div style={{ marginTop: 10, fontStyle: "italic", color: "var(--muted)", fontSize: 12.5 }}>— Strike Team</div>
+                              </div>
+                            </div>
+                          </div>
+                        </section>
+                      </>
+                    ) : (
+                      <>
+                    {/* Quick 1-Click Starter Presets */}
+                    <section className="adm-card" style={{ padding: "14px 16px" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, fontWeight: 700, color: "var(--ink)" }}>
+                          <Wand2 size={14} />
+                          <span>Quick Broadcast Presets:</span>
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          {EMAIL_BROADCAST_PRESETS.map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              className="adm-btn"
+                              style={{ padding: "6px 11px", fontSize: 12 }}
+                              onClick={() => {
+                                setEbDraft((prev) => ({
+                                  ...prev,
+                                  category: preset.category,
+                                  eyebrow: preset.eyebrow,
+                                  subject: preset.subject,
+                                  heading: preset.heading,
+                                  body: preset.body,
+                                  cta_label: preset.cta_label,
+                                  cta_url: preset.cta_url,
+                                }));
+                                applyEmailSegmentAndSelect(preset.segment);
+                              }}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* Side-by-Side Composer + Live Branded Email Preview */}
+                    <section className="adm-grid-2" style={{ alignItems: "start" }}>
+                      {/* LEFT: Composer */}
+                      <div className="adm-card" style={{ display: "flex", flexDirection: "column", gap: 13 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 750 }}>Draft Custom Email</h2>
+                          <span className="adm-pill adm-pill-ok">{ebSelectedEmails.length} selected</span>
+                        </div>
+
+                        {/* Category Pills */}
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {(
+                            [
+                              ["announcement", "Announcement"],
+                              ["offer", "Offer"],
+                              ["notice", "Notice"],
+                              ["reminder", "Reminder"],
+                            ] as const
+                          ).map(([cat, lbl]) => (
+                            <button
+                              key={cat}
+                              type="button"
+                              className={ebDraft.category === cat ? "adm-btn adm-btn-primary" : "adm-btn"}
+                              style={{ padding: "6px 12px", fontSize: 12 }}
+                              onClick={() => setEbDraft((d) => ({ ...d, category: cat }))}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                          <div>
+                            <label className="adm-label">Eyebrow Badge</label>
+                            <input
+                              className="adm-input"
+                              value={ebDraft.eyebrow}
+                              maxLength={50}
+                              onChange={(e) => setEbDraft((d) => ({ ...d, eyebrow: e.target.value }))}
+                              placeholder="SPECIAL OFFER / UPDATE"
+                            />
+                          </div>
+                          <div>
+                            <label className="adm-label">Email Subject (supports {"{{name}}"})</label>
+                            <input
+                              className="adm-input"
+                              value={ebDraft.subject}
+                              maxLength={180}
+                              onChange={(e) => setEbDraft((d) => ({ ...d, subject: e.target.value }))}
+                              placeholder="Subject line..."
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="adm-label">Main Headline</label>
+                          <input
+                            className="adm-input"
+                            value={ebDraft.heading}
+                            maxLength={160}
+                            onChange={(e) => setEbDraft((d) => ({ ...d, heading: e.target.value }))}
+                            placeholder="Big headline shown inside the dark header..."
+                          />
+                        </div>
+
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                            <label className="adm-label" style={{ margin: 0 }}>Message Body</label>
+                            <button
+                              type="button"
+                              className="adm-btn"
+                              style={{ padding: "3px 8px", fontSize: 11 }}
+                              onClick={() => setEbDraft((d) => ({ ...d, body: `${d.body}${d.body.endsWith(" ") || !d.body ? "" : " "}{{name}}` }))}
+                            >
+                              + Insert {"{{name}}"}
+                            </button>
+                          </div>
+                          <textarea
+                            className="adm-input"
+                            rows={7}
+                            maxLength={8000}
+                            value={ebDraft.body}
+                            onChange={(e) => setEbDraft((d) => ({ ...d, body: e.target.value }))}
+                            placeholder="Write your announcement, offer, or reminder here. Separate paragraphs with a blank line."
+                            style={{ resize: "vertical", lineHeight: 1.55 }}
+                          />
+                        </div>
+
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr", gap: 10 }}>
+                          <div>
+                            <label className="adm-label">Button Text (Optional)</label>
+                            <input
+                              className="adm-input"
+                              value={ebDraft.cta_label}
+                              maxLength={50}
+                              onChange={(e) => setEbDraft((d) => ({ ...d, cta_label: e.target.value }))}
+                              placeholder="Open Dashboard"
+                            />
+                          </div>
+                          <div>
+                            <label className="adm-label">Button URL (Optional)</label>
+                            <input
+                              className="adm-input"
+                              value={ebDraft.cta_url}
+                              maxLength={500}
+                              onChange={(e) => setEbDraft((d) => ({ ...d, cta_url: e.target.value }))}
+                              placeholder="https://strike.mohitkumawat.in/dashboard"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="adm-label">Footer Note</label>
+                          <input
+                            className="adm-input"
+                            value={ebDraft.footer_note}
+                            maxLength={300}
+                            onChange={(e) => setEbDraft((d) => ({ ...d, footer_note: e.target.value }))}
+                            placeholder="Footer explanation..."
+                          />
+                        </div>
+
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
+                          <button
+                            type="button"
+                            className="adm-btn"
+                            disabled={ebTesting || ebSending || !ebSmtpConfigured}
+                            onClick={() => void executeEmailBroadcast(true)}
+                          >
+                            <Mail size={14} />
+                            <span>{ebTesting ? "Sending Test…" : `Send Test to ${initialProfile.email}`}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="adm-btn adm-btn-primary"
+                            disabled={ebSending || ebTesting || ebSelectedEmails.length === 0 || !ebSmtpConfigured}
+                            onClick={() =>
+                              setConfirmState({
+                                open: true,
+                                title: `Send email to ${ebSelectedEmails.length} contact${ebSelectedEmails.length === 1 ? "" : "s"}?`,
+                                description: `Subject: "${ebDraft.subject}". This will send personalized emails via SMTP (${ebSmtpFrom || "configured mailer"}) to ${ebSelectedEmails.length} selected address${ebSelectedEmails.length === 1 ? "" : "es"}.`,
+                                onConfirm: async () => {
+                                  await executeEmailBroadcast(false);
+                                },
+                              })
+                            }
+                          >
+                            <Send size={14} />
+                            <span>
+                              {ebSending
+                                ? "Sending Broadcast…"
+                                : `Send to ${ebSelectedEmails.length} Selected`}
+                            </span>
+                          </button>
+                        </div>
+
+                        {/* Save Current Email Draft as Reusable 1-Click Template */}
+                        <div style={{ display: "flex", gap: 7, flexWrap: "wrap", paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+                          <input
+                            className="adm-input"
+                            style={{ flex: "1 1 200px" }}
+                            value={newTemplateName}
+                            maxLength={60}
+                            onChange={(e) => setNewTemplateName(e.target.value)}
+                            placeholder="Save this email as reusable template (name)…"
+                          />
+                          <button
+                            type="button"
+                            className="adm-btn"
+                            disabled={savingTemplate}
+                            onClick={() => void saveCurrentAsTemplate("email")}
+                          >
+                            <Plus size={14} />
+                            <span>{savingTemplate ? "Saving…" : "Save Template"}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* RIGHT: Live Side-by-Side Email Client Preview */}
+                      <div className="adm-card" style={{ position: "sticky", top: 76, padding: 0, overflow: "hidden" }}>
+                        <div
+                          style={{
+                            padding: "12px 16px",
+                            borderBottom: "1px solid var(--line)",
+                            background: "var(--surface-muted)",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 4,
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <strong style={{ fontSize: 12.5, color: "var(--ink)" }}>Live Email Preview</strong>
+                            <span className="adm-pill adm-pill-muted">Sample: {sampleFirstName}</span>
+                          </div>
+                          <div style={{ color: "var(--muted)" }}>
+                            <strong>From:</strong> {ebSmtpFrom || "Strike <strike@mohitkumawat.in>"}
+                          </div>
+                          <div style={{ color: "var(--muted)" }}>
+                            <strong>To:</strong> {firstSelected?.email || "user@example.com"}
+                            {ebSelectedEmails.length > 1 ? ` (+${ebSelectedEmails.length - 1} more)` : ""}
+                          </div>
+                          <div style={{ color: "var(--ink)" }}>
+                            <strong>Subject:</strong> {previewSubject || "(No subject)"}
+                          </div>
+                        </div>
+
+                        <div style={{ padding: 20, background: "#f5f6f0" }}>
+                          <div
+                            style={{
+                              maxWidth: 540,
+                              margin: "0 auto",
+                              background: "#ffffff",
+                              border: "1px solid #dfe5d7",
+                              borderRadius: 14,
+                              overflow: "hidden",
+                              boxShadow: "0 10px 28px rgba(30, 40, 33, 0.08)",
+                            }}
+                          >
+                            <div style={{ background: "#1e2821", padding: "20px 24px", color: "#f5f6f0" }}>
+                              <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: "-0.02em", color: "#d6f58a" }}>
+                                strike.
+                              </div>
+                              <div
+                                style={{
+                                  marginTop: 10,
+                                  display: "inline-block",
+                                  padding: "3px 10px",
+                                  borderRadius: 999,
+                                  background: "rgba(214,245,138,0.16)",
+                                  color: "#d6f58a",
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  letterSpacing: "0.06em",
+                                  textTransform: "uppercase",
+                                }}
+                              >
+                                {previewEyebrow}
+                              </div>
+                              <h3 style={{ margin: "10px 0 0", fontSize: 19, lineHeight: 1.3, fontWeight: 750, color: "#ffffff" }}>
+                                {previewHeading || "Your headline appears here"}
+                              </h3>
+                            </div>
+                            <div style={{ padding: "22px 24px" }}>
+                              {previewParagraphs.length === 0 ? (
+                                <p style={{ margin: 0, fontSize: 14, color: "#768274" }}>
+                                  Start typing your email message on the left to preview it live here.
+                                </p>
+                              ) : (
+                                previewParagraphs.map((para, idx) => (
+                                  <p
+                                    key={idx}
+                                    style={{
+                                      margin: idx === previewParagraphs.length - 1 ? 0 : "0 0 13px",
+                                      fontSize: 14,
+                                      lineHeight: 1.6,
+                                      color: "#2b362d",
+                                      whiteSpace: "pre-line",
+                                    }}
+                                  >
+                                    {para}
+                                  </p>
+                                ))
+                              )}
+                              {ebDraft.cta_label.trim() && ebDraft.cta_url.trim() && (
+                                <div style={{ marginTop: 20 }}>
+                                  <span
+                                    style={{
+                                      display: "inline-block",
+                                      padding: "10px 18px",
+                                      borderRadius: 9,
+                                      background: "#1e2821",
+                                      color: "#d6f58a",
+                                      fontWeight: 700,
+                                      fontSize: 13,
+                                    }}
+                                  >
+                                    {ebDraft.cta_label.trim()}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                            <div
+                              style={{
+                                padding: "14px 24px",
+                                background: "#f9faf6",
+                                borderTop: "1px solid #e6ebdf",
+                                fontSize: 11.5,
+                                lineHeight: 1.5,
+                                color: "#66715c",
+                              }}
+                            >
+                              {ebDraft.footer_note.trim() ||
+                                "You are receiving this email because your address was registered or shared with Strike."}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+                      </>
+                    )}
+
+                    {/* Your Saved Custom Reusable Templates (1-Click Load for Email & WhatsApp) */}
+                    {(() => {
+                      const channelTemplates = savedTemplates.filter((t) => t.channel === broadcastChannel);
+                      if (channelTemplates.length === 0) return null;
+                      return (
+                        <section className="adm-card" style={{ display: "flex", flexDirection: "column", gap: 10, padding: "14px 16px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                            <strong style={{ fontSize: 13.5, color: "var(--ink)" }}>
+                              Your Saved {broadcastChannel === "whatsapp" ? "WhatsApp" : "Email"} Templates ({channelTemplates.length}) — Click to Load
+                            </strong>
+                          </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+                            {channelTemplates.map((tpl) => (
+                              <div
+                                key={tpl.id}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  padding: "4px 6px 4px 11px",
+                                  borderRadius: 999,
+                                  border: "1px solid var(--line)",
+                                  background: "var(--surface-muted)",
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => loadSavedTemplate(tpl)}
+                                  style={{
+                                    border: 0,
+                                    background: "transparent",
+                                    color: "var(--ink)",
+                                    fontSize: 12,
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                    padding: 0,
+                                  }}
+                                >
+                                  {tpl.name}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Delete saved template ${tpl.name}`}
+                                  onClick={() =>
+                                    setConfirmState({
+                                      open: true,
+                                      title: `Delete template "${tpl.name}"?`,
+                                      description: "This removes it from your saved quick-load templates.",
+                                      destructive: true,
+                                      onConfirm: async () => {
+                                        await deleteSavedTemplate(tpl.id);
+                                      },
+                                    })
+                                  }
+                                  style={{
+                                    border: 0,
+                                    background: "transparent",
+                                    color: "var(--muted)",
+                                    padding: 2,
+                                    display: "grid",
+                                    placeItems: "center",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <X size={12} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+                      );
+                    })()}
+
+                    {/* Audience Targeting & Full Collected Email History Table */}
+                    <section className="adm-card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                        <div>
+                          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 750 }}>
+                            Collected Email Directory &amp; Targeting ({ebFilteredContacts.length} shown)
+                          </h2>
+                          <p style={{ margin: "2px 0 0", fontSize: 12.5, color: "var(--muted)" }}>
+                            Filter by account status or manually check individual contacts across accounts, connected mailboxes, and feedback submissions.
+                          </p>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                          <button
+                            type="button"
+                            className="adm-btn"
+                            onClick={() => setEbSelectedEmails(ebFilteredContacts.map((c) => c.email))}
+                          >
+                            <CheckCheck size={14} />
+                            <span>Select All Shown ({ebFilteredContacts.length})</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="adm-btn"
+                            disabled={ebSelectedEmails.length === 0}
+                            onClick={() => setEbSelectedEmails([])}
+                          >
+                            <X size={14} />
+                            <span>Clear ({ebSelectedEmails.length})</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Segment Filter Pills */}
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                        {segmentChips.map((chip) => {
+                          const active = ebSegment === chip.key;
+                          return (
+                            <button
+                              key={chip.key}
+                              type="button"
+                              className={active ? "adm-btn adm-btn-primary" : "adm-btn"}
+                              style={{ padding: "6px 11px", fontSize: 12 }}
+                              onClick={() => applyEmailSegmentAndSelect(chip.key)}
+                            >
+                              <span>{chip.label}</span>
+                              <span style={{ opacity: 0.85, fontWeight: 800 }}>({chip.count})</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Search Bar */}
+                      <div style={{ position: "relative", maxWidth: 360 }}>
+                        <Search
+                          size={14}
+                          style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }}
+                        />
+                        <input
+                          className="adm-input"
+                          style={{ paddingLeft: 30 }}
+                          value={ebSearch}
+                          onChange={(e) => setEbSearch(e.target.value)}
+                          placeholder="Search collected emails or names..."
+                        />
+                      </div>
+
+                      {/* Collected Contacts Table */}
+                      <div className="adm-table-wrap" style={{ maxHeight: 420, overflowY: "auto" }}>
+                        <table className="adm-table">
+                          <thead>
+                            <tr>
+                              <th style={{ width: 38 }}>
+                                <input
+                                  type="checkbox"
+                                  aria-label="Toggle all visible contacts"
+                                  checked={
+                                    ebFilteredContacts.length > 0 &&
+                                    ebFilteredContacts.every((c) => selectedSet.has(c.email))
+                                  }
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      const merged = new Set([
+                                        ...ebSelectedEmails,
+                                        ...ebFilteredContacts.map((c) => c.email),
+                                      ]);
+                                      setEbSelectedEmails(Array.from(merged));
+                                    } else {
+                                      const visibleSet = new Set(ebFilteredContacts.map((c) => c.email));
+                                      setEbSelectedEmails((prev) => prev.filter((em) => !visibleSet.has(em)));
+                                    }
+                                  }}
+                                />
+                              </th>
+                              <th>Contact Email</th>
+                              <th>Sources</th>
+                              <th>Trial &amp; Setup Status</th>
+                              <th>Collected</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {ebFilteredContacts.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} style={{ textAlign: "center", color: "var(--muted)", padding: 24 }}>
+                                  No collected contacts match this filter.
+                                </td>
+                              </tr>
+                            ) : (
+                              ebFilteredContacts.map((c) => {
+                                const isChecked = selectedSet.has(c.email);
+                                return (
+                                  <tr
+                                    key={c.email}
+                                    style={{ cursor: "pointer", background: isChecked ? "var(--surface-muted)" : undefined }}
+                                    onClick={() =>
+                                      setEbSelectedEmails((prev) =>
+                                        prev.includes(c.email)
+                                          ? prev.filter((em) => em !== c.email)
+                                          : [...prev, c.email],
+                                      )
+                                    }
+                                  >
+                                    <td onClick={(e) => e.stopPropagation()}>
+                                      <input
+                                        type="checkbox"
+                                        checked={isChecked}
+                                        aria-label={`Select ${c.email}`}
+                                        onChange={() =>
+                                          setEbSelectedEmails((prev) =>
+                                            prev.includes(c.email)
+                                              ? prev.filter((em) => em !== c.email)
+                                              : [...prev, c.email],
+                                          )
+                                        }
+                                      />
+                                    </td>
+                                    <td>
+                                      <div style={{ fontWeight: 700, color: "var(--ink)" }}>{c.email}</div>
+                                      <div style={{ fontSize: 11.5, color: "var(--muted)" }}>{c.name}</div>
+                                    </td>
+                                    <td>
+                                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                                        {c.sources.includes("account") && (
+                                          <span className="adm-pill adm-pill-ok">Account</span>
+                                        )}
+                                        {c.sources.includes("mailbox") && (
+                                          <span className="adm-pill adm-pill-muted">Mailbox</span>
+                                        )}
+                                        {c.sources.includes("feedback") && (
+                                          <span className="adm-pill adm-pill-warn">
+                                            Feedback{c.latest_feedback_rating ? ` ★${c.latest_feedback_rating}` : ""}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>
+                                        {c.trial_state === "active_trial" && (
+                                          <span className="adm-pill adm-pill-ok">
+                                            Active Trial{c.trial_days_left !== null ? ` · ${c.trial_days_left}d left` : ""}
+                                          </span>
+                                        )}
+                                        {c.trial_state === "completed_trial" && (
+                                          <span className="adm-pill adm-pill-warn">Trial Ended</span>
+                                        )}
+                                        {c.sources.includes("account") && !c.has_whatsapp && (
+                                          <span className="adm-pill adm-pill-err">No WhatsApp</span>
+                                        )}
+                                        {c.sources.includes("account") && c.has_whatsapp && (
+                                          <span className="adm-pill adm-pill-muted">WhatsApp OK</span>
+                                        )}
+                                        {c.sources.includes("account") && c.mailbox_count === 0 && (
+                                          <span className="adm-pill adm-pill-warn">0 Mailboxes</span>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td style={{ fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap" }}>
+                                      {new Date(c.collected_at).toLocaleDateString()}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+
+                    {/* Sent Broadcast History (Email & Official Strike WhatsApp) */}
+                    <section className="adm-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 750 }}>
+                        {broadcastChannel === "whatsapp"
+                          ? `Sent Official Strike WhatsApp History (${waCampaigns.length})`
+                          : `Sent Email Broadcast History (${ebCampaigns.length})`}
+                      </h2>
+                      {broadcastChannel === "whatsapp" ? (
+                        waCampaigns.length === 0 ? (
+                          <p style={{ margin: 0, fontSize: 12.5, color: "var(--muted)" }}>
+                            No official Strike WhatsApp broadcasts have been sent yet. Pick a prewritten message above and select users with connected WhatsApp numbers!
+                          </p>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            {waCampaigns.map((camp) => (
+                              <div
+                                key={camp.id}
+                                style={{
+                                  padding: "11px 14px",
+                                  borderRadius: 10,
+                                  border: "1px solid var(--line)",
+                                  background: "var(--surface-muted)",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  flexWrap: "wrap",
+                                  gap: 10,
+                                }}
+                              >
+                                <div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                                    <span className="adm-pill adm-pill-ok">WhatsApp Official</span>
+                                    <strong style={{ fontSize: 13.5, color: "var(--ink)" }}>{camp.subject}</strong>
+                                  </div>
+                                  {camp.body && (
+                                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, maxWidth: 680 }}>
+                                      {camp.body.slice(0, 160)}{camp.body.length > 160 ? "…" : ""}
+                                    </div>
+                                  )}
+                                  <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 4 }}>
+                                    Target: {camp.segment_label} · {camp.free_window_count} free in-window · {camp.template_fallback_count} utility template · {new Date(camp.sent_at).toLocaleString()}
+                                  </div>
+                                </div>
+                                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                                  {camp.body && (
+                                    <button
+                                      type="button"
+                                      className="adm-btn"
+                                      style={{ padding: "5px 10px", fontSize: 11.5 }}
+                                      onClick={() => {
+                                        setBroadcastChannel("whatsapp");
+                                        setWaBroadcastDraft({
+                                          category:
+                                            camp.category === "beta_extension" ||
+                                            camp.category === "offer" ||
+                                            camp.category === "notice"
+                                              ? camp.category
+                                              : "announcement",
+                                          title: camp.subject,
+                                          body: camp.body || "",
+                                        });
+                                        showNotice("Loaded previous WhatsApp broadcast into editor.");
+                                      }}
+                                    >
+                                      <RotateCcw size={12} />
+                                      <span>Reuse Message</span>
+                                    </button>
+                                  )}
+                                  <span className="adm-pill adm-pill-ok">{camp.sent_count} sent</span>
+                                  {camp.failed_count > 0 && (
+                                    <span className="adm-pill adm-pill-err">{camp.failed_count} failed</span>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      ) : ebCampaigns.length === 0 ? (
+                        <p style={{ margin: 0, fontSize: 12.5, color: "var(--muted)" }}>
+                          No email broadcasts have been sent yet. Draft your first message above and send a test email to yourself first!
+                        </p>
+                      ) : (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          {ebCampaigns.map((camp) => (
+                            <div
+                              key={camp.id}
+                              style={{
+                                padding: "11px 14px",
+                                borderRadius: 10,
+                                border: "1px solid var(--line)",
+                                background: "var(--surface-muted)",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: 10,
+                              }}
+                            >
+                              <div>
+                                <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                                  <span className="adm-pill adm-pill-muted" style={{ textTransform: "capitalize" }}>
+                                    {camp.category}
+                                  </span>
+                                  <strong style={{ fontSize: 13.5, color: "var(--ink)" }}>{camp.subject}</strong>
+                                </div>
+                                {camp.body && (
+                                  <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, maxWidth: 680 }}>
+                                    {camp.body.slice(0, 160)}{camp.body.length > 160 ? "…" : ""}
+                                  </div>
+                                )}
+                                <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 4 }}>
+                                  Target: {camp.segment_label} · Sent by {camp.sent_by} ·{" "}
+                                  {new Date(camp.sent_at).toLocaleString()}
+                                </div>
+                              </div>
+                              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                                {camp.body && (
+                                  <button
+                                    type="button"
+                                    className="adm-btn"
+                                    style={{ padding: "5px 10px", fontSize: 11.5 }}
+                                    onClick={() => {
+                                      setBroadcastChannel("email");
+                                      setEbDraft((prev) => ({
+                                        ...prev,
+                                        category:
+                                          camp.category === "offer" ||
+                                          camp.category === "notice" ||
+                                          camp.category === "reminder"
+                                            ? camp.category
+                                            : "announcement",
+                                        eyebrow: camp.eyebrow || prev.eyebrow,
+                                        subject: camp.subject,
+                                        heading: camp.heading || camp.subject,
+                                        body: camp.body || "",
+                                        cta_label: camp.cta_label ?? "",
+                                        cta_url: camp.cta_url ?? "",
+                                        footer_note: camp.footer_note || prev.footer_note,
+                                      }));
+                                      showNotice("Loaded previous email broadcast into editor.");
+                                    }}
+                                  >
+                                    <RotateCcw size={12} />
+                                    <span>Reuse Email</span>
+                                  </button>
+                                )}
+                                <span className="adm-pill adm-pill-ok">{camp.sent_count} sent</span>
+                                {camp.failed_count > 0 && (
+                                  <span className="adm-pill adm-pill-err">{camp.failed_count} failed</span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </>
+                );
+              })()}
 
               {/* ══════ TAB: WHATSAPP TEMPLATES STUDIO (SUPER ADMIN — CLAUDE + META) ══════ */}
               {tab === "whatsapp_templates" && isSuperAdmin && (() => {

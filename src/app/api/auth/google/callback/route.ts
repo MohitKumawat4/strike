@@ -190,12 +190,32 @@ export async function GET(request: NextRequest) {
       try {
         await runMailboxSyncPage(admin_db, user.id, savedAccount.id);
         const { notify_mailbox_connected_whatsapp } = await import("@/modules/whatsapp/whatsapp");
+        const { notify_owner_activity_via_smtp, record_audit_log } = await import("@/modules/admin/admin-auth.service");
+        const providerLabel = emailAddress.toLowerCase().endsWith("@gmail.com")
+          ? "Gmail"
+          : "Google Workspace";
         await notify_mailbox_connected_whatsapp(admin_db, {
           userId: user.id,
           emailAddress,
-          providerLabel: emailAddress.toLowerCase().endsWith("@gmail.com")
-            ? "Gmail"
-            : "Google Workspace",
+          providerLabel,
+        });
+        await record_audit_log({
+          actor_id: user.id,
+          actor_email: user.email || emailAddress,
+          actor_role: "user",
+          action: "MAILBOX_CONNECTED",
+          target_type: "email_account",
+          target_id: savedAccount.id,
+          metadata: { mailbox_email: emailAddress, provider: providerLabel },
+        });
+        await notify_owner_activity_via_smtp({
+          event_type: "mailbox_connected",
+          user_email: user.email || emailAddress,
+          headline: `New mailbox connected: ${emailAddress}`,
+          details: [
+            { label: "Connected Mailbox", value: emailAddress },
+            { label: "Provider", value: providerLabel },
+          ],
         });
       } catch (syncErr) {
         console.error("Initial post-OAuth mailbox sync error:", syncErr);

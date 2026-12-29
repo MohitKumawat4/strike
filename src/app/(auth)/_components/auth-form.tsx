@@ -46,6 +46,20 @@ export function AuthForm({ mode, nextPath, initialError }: AuthFormProps) {
     ? nextPath
     : "/dashboard";
 
+  function reportAuthActivity(
+    event: "sign_in" | "sign_up",
+    method: "password" | "otp" | "signup",
+    emailAddress: string,
+  ) {
+    // Non-blocking background beacon so sign-in/onboarding alerts reach the owner immediately
+    void fetch("/api/v1/notifications", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event, method, email: emailAddress.trim().toLowerCase() }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
   async function handlePasswordSubmit() {
     const supabase = createSupabaseBrowserClient();
     const { error } = await supabase.auth.signInWithPassword({
@@ -59,6 +73,7 @@ export function AuthForm({ mode, nextPath, initialError }: AuthFormProps) {
       return;
     }
 
+    reportAuthActivity("sign_in", "password", email);
     router.replace(destination);
     router.refresh();
   }
@@ -95,6 +110,7 @@ export function AuthForm({ mode, nextPath, initialError }: AuthFormProps) {
       return;
     }
 
+    reportAuthActivity("sign_in", "otp", email);
     router.replace(destination);
     router.refresh();
   }
@@ -136,10 +152,12 @@ export function AuthForm({ mode, nextPath, initialError }: AuthFormProps) {
     if (error) {
       setStatus(error.message);
     } else if (data.session) {
+      reportAuthActivity("sign_up", "signup", email);
       router.replace(destination);
       router.refresh();
       return;
     } else {
+      reportAuthActivity("sign_up", "signup", email);
       setStatus("Check your inbox to confirm your email, then return to Strike.");
     }
 

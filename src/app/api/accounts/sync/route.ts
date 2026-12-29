@@ -78,10 +78,32 @@ export async function POST(request: Request) {
                 after(async () => {
                     try {
                         const { notify_mailbox_connected_whatsapp } = await import("@/modules/whatsapp/whatsapp");
+                        const { notify_owner_activity_via_smtp, record_audit_log } = await import("@/modules/admin/admin-auth.service");
+                        const providerLabel = IMAP_PRESETS[preset]?.label || "Business Mail";
+                        const nowIso = new Date().toISOString();
                         await notify_mailbox_connected_whatsapp(admin, {
                             userId: user.id,
                             emailAddress: verifiedCreds.email,
-                            providerLabel: IMAP_PRESETS[preset]?.label || "Business Mail",
+                            providerLabel,
+                        });
+                        await record_audit_log({
+                            actor_id: user.id,
+                            actor_email: user.email || verifiedCreds.email,
+                            actor_role: "user",
+                            action: "MAILBOX_CONNECTED",
+                            target_type: "email_account",
+                            target_id: savedAccount.id,
+                            metadata: { mailbox_email: verifiedCreds.email, provider: providerLabel },
+                        });
+                        await notify_owner_activity_via_smtp({
+                            event_type: "mailbox_connected",
+                            user_email: user.email || verifiedCreds.email,
+                            headline: `New mailbox connected: ${verifiedCreds.email}`,
+                            details: [
+                                { label: "Connected Mailbox", value: verifiedCreds.email },
+                                { label: "Provider", value: providerLabel },
+                            ],
+                            timestamp_iso: nowIso,
                         });
                         await runProcessingBatch(admin, 15, 2, user.id);
                         await runDeliveryOutbox(admin, user.id, 15, { waitForDebounce: true });

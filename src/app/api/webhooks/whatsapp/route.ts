@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import { build_webmail_open_url } from '@/modules/email/providers/email-provider';
+import { format_mailbox_display_name, get_mailbox_setting } from '@/shared/labels';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60; // 60 seconds
@@ -412,11 +413,27 @@ export async function POST(request: NextRequest) {
                   if (fullMsg) {
                     const { extract_readable_email_body, format_email_timestamp, sanitize_plain_text, shorten_clean_text } =
                       await import('@/shared/email-sanitizer');
-                    const { data: accRow } = await supabaseAdmin
-                      .from('email_accounts')
-                      .select('email_address')
-                      .eq('id', fullMsg.account_id)
-                      .maybeSingle();
+                    const [{ data: accRow }, { data: ownerSettings }] = await Promise.all([
+                      supabaseAdmin
+                        .from('email_accounts')
+                        .select('email_address')
+                        .eq('id', fullMsg.account_id)
+                        .maybeSingle(),
+                      supabaseAdmin
+                        .from('user_settings')
+                        .select('notification_preferences')
+                        .eq('user_id', userId)
+                        .maybeSingle(),
+                    ]);
+                    const mailboxSetting = get_mailbox_setting(
+                      ownerSettings?.notification_preferences,
+                      fullMsg.account_id,
+                    );
+                    const inboxDisplay = accRow?.email_address
+                      ? format_mailbox_display_name(accRow.email_address, mailboxSetting, {
+                          include_email: true,
+                        })
+                      : '';
 
                     const sumRec = Array.isArray(fullMsg.summaries) ? fullMsg.summaries[0] : fullMsg.summaries;
                     const fullSummary = sanitize_plain_text(
@@ -450,7 +467,7 @@ export async function POST(request: NextRequest) {
                       '📖 *Full Email Summary*',
                       [
                         `*From:* ${cleanSnd}`,
-                        accRow?.email_address ? `*Inbox:* ${accRow.email_address}` : '',
+                        inboxDisplay ? `*Inbox:* ${inboxDisplay}` : '',
                         timeStr ? `*Received:* ${timeStr}` : '',
                         `*Subject:* ${cleanSub}`,
                       ].filter(Boolean).join('\n'),

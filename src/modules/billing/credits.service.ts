@@ -289,6 +289,42 @@ export async function consume_ai_credit(
             "Your connected mailboxes remain safe — monthly plans and top-ups are coming soon!",
           ].join("\n"),
         );
+        // Alert owner & record audit event so trial exhaustion surfaces immediately in Admin Activity Bell
+        try {
+          const { data: userProf } = await db
+            .from("user_profiles")
+            .select("email, full_name")
+            .eq("user_id", user_id)
+            .maybeSingle();
+          const { notify_owner_activity_via_smtp, record_audit_log } = await import(
+            "@/modules/admin/admin-auth.service"
+          );
+          const ownerEmail = userProf?.email || user_id;
+          await record_audit_log({
+            actor_id: user_id,
+            actor_email: ownerEmail,
+            actor_role: "user",
+            action: "TRIAL_EXHAUSTED",
+            target_type: "user_subscription",
+            target_id: user_id,
+            metadata: {
+              ai_credits_used: nextUsed,
+              ai_credits_allocated: subscription.ai_credits_allocated,
+            },
+          });
+          await notify_owner_activity_via_smtp({
+            event_type: "trial_exhausted",
+            user_email: ownerEmail,
+            user_name: userProf?.full_name || null,
+            headline: `Free trial exhausted: ${ownerEmail}`,
+            details: [
+              { label: "Emails Used", value: `${nextUsed} / ${subscription.ai_credits_allocated} (100%)` },
+              { label: "Action", value: "Grant +7d trial from Admin Users tab if requested" },
+            ],
+          });
+        } catch {
+          // Non-fatal
+        }
       }
     } else if (pct >= 80) {
       const created = await emit_milestone_notification_once(

@@ -41,11 +41,12 @@ export class FiltrationCheckpoint implements IPipelineCheckpoint {
   ): Promise<CheckpointExecutionResult> {
     const { message, settings } = context;
 
-    // Run the deterministic pre-filter logic
+    // Run the deterministic pre-filter logic (includes VIP Spam/Promo rescue and Ignore sender/subject matching)
     const decision = preFilterEmail({
       subject: message.subject,
       sender: message.sender?.raw,
       labels: message.labels,
+      vipSenders: settings?.custom_priority_rules?.vipSenders,
       ignoreKeywords: settings?.custom_priority_rules?.ignoreKeywords,
     });
 

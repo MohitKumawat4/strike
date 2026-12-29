@@ -134,5 +134,46 @@ function database(prefs = {}, message = {}) {
  const callsBeforeExhausted=aiCalls;
  await runPipeline(exhaustedDb,exhaustedDb.rows.email_messages[0],exhaustedDb.rows.user_settings[0]);
  assert.equal(aiCalls,callsBeforeExhausted,'Zero remaining AI credits must block AI calls cleanly');
- console.log('Application regression tests passed: settings HTTP serialization, resume cutoff, stage isolation, bypass reasons, outbox preparation, historical AI bypass, Gmail classification, fail-closed authentication, V2 sanitizer/credits/redirects/dedupe/quota.');
+ // Security & Cost Gate: missing WhatsApp destination must block AI summarization and delivery completely
+ const noWaDb=database({pipeline:controls.DEFAULT_PIPELINE});
+ noWaDb.rows.user_settings[0].whatsapp_destination=null;
+ const callsBeforeNoWa=aiCalls;
+ const noWaRun=await runPipeline(noWaDb,noWaDb.rows.email_messages[0],noWaDb.rows.user_settings[0]);
+ assert.equal(aiCalls,callsBeforeNoWa,'Missing WhatsApp number must block AI calls cleanly');
+ assert.equal(noWaRun.delivery,undefined,'Missing WhatsApp number must skip delivery cleanly');
+ // Sender priority rules (VIP & Ignore): angle-bracket headers, pre-filter sender match, VIP override
+ const {extract_sender_email,match_sender_priority_rules}=require('../shared/labels.ts');
+ const {preFilterEmail}=require('../modules/email/rules/pre-filter.ts');
+ assert.equal(extract_sender_email('<hello@softmorphic.com>'),'hello@softmorphic.com');
+ assert.equal(extract_sender_email('Softmorphic Team <HELLO@Softmorphic.com>'),'hello@softmorphic.com');
+ const vipMatch=match_sender_priority_rules({sender_raw:'<hello@softmorphic.com>',vip_senders:['hello@softmorphic.com'],ignore_keywords:['hello@softmorphic.com']});
+ assert.equal(vipMatch.is_vip,true);assert.equal(vipMatch.is_ignored_sender,false,'VIP must take precedence over Ignore');
+ const ignMatch=match_sender_priority_rules({sender_raw:'<hello@softmorphic.com>',vip_senders:[],ignore_keywords:['hello@softmorphic.com']});
+ assert.equal(ignMatch.is_ignored_sender,true);
+ assert.equal(preFilterEmail({subject:'Agent verification',sender:'<hello@softmorphic.com>',ignoreKeywords:['hello@softmorphic.com']}).shouldTriage,false,'Ignored sender must be dropped before AI');
+ assert.equal(preFilterEmail({subject:'Special newsletter',sender:'<hello@softmorphic.com>',labels:['CATEGORY_PROMOTIONS'],vipSenders:['hello@softmorphic.com']}).shouldTriage,true,'VIP sender must bypass promotions filter');
+ assert.equal(preFilterEmail({subject:'Need to reply urgently.',sender:'<hello@softmorphic.com>',labels:['UNREAD','SPAM'],vipSenders:['hello@softmorphic.com']}).shouldTriage,true,'VIP sender must rescue email from Gmail SPAM label');
+ assert.equal(preFilterEmail({subject:'Need to reply urgently.',sender:'<unknown@example.com>',labels:['UNREAD','SPAM'],vipSenders:['hello@softmorphic.com']}).shouldTriage,false,'Non-VIP SPAM email must still be discarded');
+ assert.equal(preFilterEmail({subject:'Deleted mail',sender:'<hello@softmorphic.com>',labels:['TRASH'],vipSenders:['hello@softmorphic.com']}).shouldTriage,false,'TRASH must always be discarded even for VIP senders');
+ // Per-mailbox settings: custom display formatting, deep-link safety, default non-spam delivery, promo drop, Mute WhatsApp
+ const {format_mailbox_display_name,build_webmail_open_url}=require('../shared/labels.ts');
+ const formattedMb=format_mailbox_display_name('hello@softmorphic.com',{emoji:'💼',number_tag:'1',label:'Company'},{include_email:true});
+ assert.equal(formattedMb,'💼 #1 Company (hello@softmorphic.com)');
+ const webmailUrl=build_webmail_open_url({providerMessageId:'m1',mailboxEmail:formattedMb});
+ assert.ok(webmailUrl && webmailUrl.url.includes('authuser=hello%40softmorphic.com'),'Webmail deep link must extract clean email from custom mailbox label');
+ const promoDefaultDb=database({
+   pipeline:controls.DEFAULT_PIPELINE,
+   mailbox_settings:{'account-1':{delivery_mode:'all_non_spam'}},
+ },{subject:'Weekly promo unsubscribe',labels:['CATEGORY_PROMOTIONS']});
+ const callsBeforePromo=aiCalls;
+ const promoDefaultRun=await runPipeline(promoDefaultDb,promoDefaultDb.rows.email_messages[0],promoDefaultDb.rows.user_settings[0]);
+ assert.equal(aiCalls,callsBeforePromo,'Default all_non_spam mailbox must still discard CATEGORY_PROMOTIONS before AI');
+ assert.equal(promoDefaultRun.messageStatus,'DISCARDED','Promotional email must remain DISCARDED');
+ const mutedMbDb=database({
+   pipeline:controls.DEFAULT_PIPELINE,
+   mailbox_settings:{'account-1':{delivery_mode:'mute_whatsapp'}},
+ });
+ const mutedMbRun=await runPipeline(mutedMbDb,mutedMbDb.rows.email_messages[0],mutedMbDb.rows.user_settings[0]);
+ assert.equal(mutedMbRun.delivery,undefined,'Muted mailbox must never queue WhatsApp delivery');
+ console.log('Application regression tests passed: settings HTTP serialization, resume cutoff, stage isolation, bypass reasons, outbox preparation, historical AI bypass, Gmail classification, fail-closed authentication, V2 sanitizer/credits/redirects/dedupe/quota/no-whatsapp-ai-gate/sender-rules/mailbox-settings.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

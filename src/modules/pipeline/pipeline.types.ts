@@ -118,7 +118,11 @@ export type EmailMessageRecord = {
 export type UserSettingsRecord = {
   user_id: string;
   importance_threshold?: number;
-  custom_priority_rules?: Record<string, unknown> & { ignoreKeywords?: string[] };
+  custom_priority_rules?: Record<string, unknown> & {
+    instructions?: string;
+    vipSenders?: string[];
+    ignoreKeywords?: string[];
+  };
   notification_preferences?: Record<string, unknown>;
   whatsapp_destination?: string;
   [key: string]: unknown;

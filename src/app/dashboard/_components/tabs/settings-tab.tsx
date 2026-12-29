@@ -129,6 +129,11 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
   useEffect(() => {
     if (!userSettings) return;
     setSavedDestination(userSettings.whatsapp_destination ?? null);
+    if (userSettings.custom_priority_rules) {
+      setVipSenders(userSettings.custom_priority_rules.vipSenders ?? []);
+      setIgnoreKeywords(userSettings.custom_priority_rules.ignoreKeywords ?? []);
+      setCustomInstructions(userSettings.custom_priority_rules.instructions ?? "");
+    }
   }, [userSettings]);
 
   const controls: PipelineControls = userSettings?.pipeline || {
@@ -487,44 +492,59 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
                   val: controls.filter_unwanted,
                 },
               ]
-            ).map((item) => (
-              <div
-                key={item.key}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  padding: "12px 14px",
-                  borderRadius: 10,
-                  background: "var(--surface-muted)",
-                }}
-              >
-                <div>
-                  <strong style={{ display: "block", fontSize: "0.86rem", color: "var(--ink)" }}>{item.label}</strong>
-                  <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>{item.sub}</span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={item.val}
-                  data-on={String(item.val)}
-                  className="wr-switch"
-                  onClick={() =>
-                    setSwitchConfirm({
-                      key: item.key,
-                      nextVal: !item.val,
-                      title: `${!item.val ? "Turn on" : "Turn off"} ${item.label}?`,
-                      description: !item.val
-                        ? `Enable ${item.label.toLowerCase()} for incoming emails?`
-                        : `Pause ${item.label.toLowerCase()}? Your existing synced emails will stay untouched.`,
-                    })
-                  }
+            ).map((item) => {
+              const needsWhatsApp = !savedDestination && (item.key === "send_whatsapp" || item.key === "use_ai");
+              const effectiveOn = needsWhatsApp ? false : item.val;
+              return (
+                <div
+                  key={item.key}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    padding: "12px 14px",
+                    borderRadius: 10,
+                    background: "var(--surface-muted)",
+                  }}
                 >
-                  <span className="wr-switch-dot" />
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <strong style={{ display: "block", fontSize: "0.86rem", color: "var(--ink)" }}>{item.label}</strong>
+                    <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                      {needsWhatsApp
+                        ? "Add and save your WhatsApp number above first — summaries start once WhatsApp is linked"
+                        : item.sub}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={effectiveOn}
+                    data-on={String(effectiveOn)}
+                    className="wr-switch"
+                    onClick={() => {
+                      if (needsWhatsApp) {
+                        setFeedback({
+                          kind: "err",
+                          text: "Add and save your WhatsApp number above first to activate Short Email Summaries.",
+                        });
+                        return;
+                      }
+                      setSwitchConfirm({
+                        key: item.key,
+                        nextVal: !item.val,
+                        title: `${!item.val ? "Turn on" : "Turn off"} ${item.label}?`,
+                        description: !item.val
+                          ? `Enable ${item.label.toLowerCase()} for incoming emails?`
+                          : `Pause ${item.label.toLowerCase()}? Your existing synced emails will stay untouched.`,
+                      });
+                    }}
+                  >
+                    <span className="wr-switch-dot" />
+                  </button>
+                </div>
+              );
+            })}
           </section>
 
           {/* 3. WhatsApp Message Format */}

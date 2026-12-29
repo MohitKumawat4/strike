@@ -16,7 +16,7 @@ export async function saveUserSettings(
   for (let attempt = 0; attempt < 4; attempt++) {
     const { data: current, error } = await supabase
       .from("user_settings")
-      .select("notification_preferences")
+      .select("whatsapp_destination, notification_preferences")
       .eq("user_id", values.user_id)
       .maybeSingle();
     if (error) return { error };
@@ -48,6 +48,17 @@ export async function saveUserSettings(
         prefs.pipeline = existing.pipeline;
       }
       prefs.disable_processing = false;
+    }
+    // When a WhatsApp number is linked for the first time, start AI summarization forward-only
+    // so existing backlog emails are never retroactively summarized.
+    if (
+      typeof values.whatsapp_destination === "string" &&
+      values.whatsapp_destination.trim().length > 0 &&
+      !current.whatsapp_destination
+    ) {
+      const linkedAt = new Date().toISOString();
+      prefs.ai_after = linkedAt;
+      prefs.deliver_after = linkedAt;
     }
     const result = await supabase
       .from("user_settings")

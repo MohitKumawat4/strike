@@ -188,7 +188,10 @@ export function build_webmail_open_url(params: {
   subject?: string | null;
 }): { label: string; url: string } | null {
   const msgId = params.providerMessageId || "";
-  const mailbox = (params.mailboxEmail || "").trim();
+  // Extract the bare email address so custom mailbox display labels like
+  // "💼 #1 Company (hello@softmorphic.com)" never break ?authuser= deep links
+  const raw_mailbox = (params.mailboxEmail || "").trim();
+  const mailbox = raw_mailbox.includes("@") ? extract_sender_email(raw_mailbox) : raw_mailbox;
   const detectedKind =
     msgId.startsWith("ms-")
       ? "outlook"
@@ -236,4 +239,211 @@ export function build_webmail_open_url(params: {
     };
   }
   return null;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Shared Sender Priority Rule Matching (VIP & Ignore)
+ * Pure TypeScript — safe for Server, Web Client, and React Native
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/** Normalizes any raw From header (`<a@b.com>`, `Name <a@b.com>`, `a@b.com`) to a lowercase email address. */
+export function extract_sender_email(sender_raw?: string | null): string {
+  if (!sender_raw) return "";
+  // Decode common HTML entities around angle brackets before parsing
+  const decoded = sender_raw
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"');
+  const bracket_match = decoded.match(/<([^>]+)>/);
+  const candidate = (bracket_match?.[1] || decoded).trim().toLowerCase();
+  const email_match = candidate.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i);
+  if (email_match) return email_match[0].toLowerCase();
+  return sender_raw.replace(/[<>"]/g, "").trim().toLowerCase();
+}
+
+function normalize_rule_entry(entry: string): string {
+  return entry.trim().toLowerCase().replace(/^<|>$/g, "");
+}
+
+/**
+ * Evaluates a message's sender and subject against user VIP and Ignore lists.
+ * VIP always takes precedence over Ignore rules if both somehow match.
+ */
+export function match_sender_priority_rules(params: {
+  sender_raw?: string | null;
+  subject?: string | null;
+  vip_senders?: string[] | null;
+  ignore_keywords?: string[] | null;
+}): {
+  sender_email: string;
+  is_vip: boolean;
+  is_ignored_sender: boolean;
+  is_ignored_subject: boolean;
+  matched_vip_entry: string | null;
+  matched_ignore_entry: string | null;
+} {
+  const sender_email = extract_sender_email(params.sender_raw);
+  const sender_domain = sender_email.includes("@")
+    ? sender_email.split("@")[1] || ""
+    : "";
+  const raw_lower = (params.sender_raw || "").toLowerCase();
+  const subject_lower = (params.subject || "").toLowerCase();
+
+  let matched_vip_entry: string | null = null;
+  for (const entry of params.vip_senders || []) {
+    const norm = normalize_rule_entry(entry);
+    if (!norm) continue;
+    const without_at = norm.replace(/^@/, "");
+    const exact_match = sender_email === without_at;
+    const domain_match =
+      !without_at.includes("@") &&
+      sender_domain.length > 0 &&
+      (sender_domain === without_at || sender_domain.endsWith(`.${without_at}`));
+    const raw_match = norm.length >= 3 && raw_lower.includes(norm);
+    if (exact_match || domain_match || raw_match) {
+      matched_vip_entry = entry;
+      break;
+    }
+  }
+
+  const is_vip = matched_vip_entry !== null;
+  let is_ignored_sender = false;
+  let is_ignored_subject = false;
+  let matched_ignore_entry: string | null = null;
+
+  // VIP always overrides Ignore so critical contacts are never silenced
+  if (!is_vip) {
+    for (const entry of params.ignore_keywords || []) {
+      const norm = normalize_rule_entry(entry);
+      if (!norm) continue;
+      const without_at = norm.replace(/^@/, "");
+      const exact_sender = sender_email === without_at;
+      const domain_or_addr_match =
+        (norm.includes("@") || norm.includes(".")) &&
+        ((sender_domain.length > 0 && sender_domain === without_at) ||
+          sender_email.includes(norm));
+      const raw_sender_match = norm.length >= 3 && raw_lower.includes(norm);
+      const subject_match = subject_lower.includes(norm);
+
+      if (exact_sender || domain_or_addr_match || raw_sender_match) {
+        is_ignored_sender = true;
+        if (!matched_ignore_entry) matched_ignore_entry = entry;
+      }
+      if (subject_match) {
+        is_ignored_subject = true;
+        if (!matched_ignore_entry) matched_ignore_entry = entry;
+      }
+      if (is_ignored_sender && is_ignored_subject) break;
+    }
+  }
+
+  return {
+    sender_email,
+    is_vip,
+    is_ignored_sender,
+    is_ignored_subject,
+    matched_vip_entry,
+    matched_ignore_entry,
+  };
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Per-Mailbox Custom Settings (Names, Numbers, Emojis & Delivery Modes)
+ * Pure TypeScript — safe for Server, Web Client, and React Native
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+export type MailboxDeliveryMode = "all_non_spam" | "strict_important" | "mute_whatsapp";
+
+export interface MailboxCustomSetting {
+  label?: string;
+  emoji?: string;
+  number_tag?: string;
+  delivery_mode?: MailboxDeliveryMode;
+  updated_at?: string;
+}
+
+export type MailboxSettingsMap = Record<string, MailboxCustomSetting>;
+
+export const MAILBOX_NAME_PRESETS = ["Primary", "Company", "Work", "Personal", "Secondary"] as const;
+export const MAILBOX_NUMBER_PRESETS = ["1", "2", "3", "4", "5"] as const;
+export const MAILBOX_EMOJI_PRESETS = ["⭐", "💼", "🏢", "🏠", "📬", "🔥", "📌", "💎", "🚀", "🛡️"] as const;
+
+export function sanitize_mailbox_setting(raw: unknown): MailboxCustomSetting {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const label = typeof obj.label === "string" ? obj.label.trim().slice(0, 40) : "";
+  const emoji = typeof obj.emoji === "string" ? obj.emoji.trim().slice(0, 16) : "";
+  const number_tag =
+    typeof obj.number_tag === "string"
+      ? obj.number_tag.trim().replace(/^#+/, "").slice(0, 8)
+      : "";
+  const mode_raw = typeof obj.delivery_mode === "string" ? obj.delivery_mode : "";
+  const delivery_mode: MailboxDeliveryMode =
+    mode_raw === "strict_important" || mode_raw === "mute_whatsapp"
+      ? mode_raw
+      : "all_non_spam";
+  const updated_at = typeof obj.updated_at === "string" ? obj.updated_at : undefined;
+
+  return {
+    ...(label ? { label } : {}),
+    ...(emoji ? { emoji } : {}),
+    ...(number_tag ? { number_tag } : {}),
+    delivery_mode,
+    ...(updated_at ? { updated_at } : {}),
+  };
+}
+
+export function sanitize_mailbox_settings_map(raw: unknown): MailboxSettingsMap {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: MailboxSettingsMap = {};
+  for (const [account_id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!account_id || !value || typeof value !== "object") continue;
+    result[account_id] = sanitize_mailbox_setting(value);
+  }
+  return result;
+}
+
+export function get_mailbox_setting(
+  notification_preferences: unknown,
+  account_id?: string | null,
+): MailboxCustomSetting {
+  if (!account_id || !notification_preferences || typeof notification_preferences !== "object") {
+    return { delivery_mode: "all_non_spam" };
+  }
+  const prefs = notification_preferences as Record<string, unknown>;
+  const map = sanitize_mailbox_settings_map(prefs.mailbox_settings);
+  return map[account_id] || { delivery_mode: "all_non_spam" };
+}
+
+/**
+ * Formats a mailbox with its optional emoji, number tag, and custom label for display
+ * across dashboard cards, email filters, reader headers, and WhatsApp alerts.
+ */
+export function format_mailbox_display_name(
+  email_address?: string | null,
+  setting?: MailboxCustomSetting | null,
+  options?: { include_email?: boolean },
+): string {
+  const email = (email_address || "").trim();
+  const emoji = setting?.emoji?.trim() || "";
+  const number_tag = setting?.number_tag?.trim().replace(/^#+/, "") || "";
+  const label = setting?.label?.trim() || "";
+
+  const parts: string[] = [];
+  if (emoji) parts.push(emoji);
+  if (number_tag) parts.push(`#${number_tag}`);
+  if (label) parts.push(label);
+
+  if (parts.length === 0) {
+    return email || "Connected mailbox";
+  }
+
+  const base = parts.join(" ");
+  if (options?.include_email && email) {
+    return `${base} (${email})`;
+  }
+  // If only emoji or number tag was added without a label, keep the email visible for clarity
+  if (!label && email) {
+    return `${base} · ${email}`;
+  }
+  return base;
 }

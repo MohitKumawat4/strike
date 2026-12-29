@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/database/supabase/server";
 import { require_admin_session } from "@/modules/admin/admin-auth.service";
 import { get_unlimited_template_delivery_policy } from "@/modules/whatsapp/whatsapp";
+import { resolve_account_provider_label } from "@/shared/labels";
 import {
   calculateTokenCost,
   getLiveUsdToInrRate,
@@ -102,8 +103,8 @@ export async function GET(request: Request) {
     fxInfo,
     unlimitedTemplateDelivery,
   ] = await Promise.all([
-    db.from("user_profiles").select("user_id, email, full_name, role, status"),
-    db.from("user_subscriptions").select("user_id, plan_code, status, ai_credits_used, ai_credits_allocated, whatsapp_alerts_used, whatsapp_alerts_allocated, expires_at"),
+    db.from("user_profiles").select("user_id, email, full_name, role, status, created_at, last_login_at"),
+    db.from("user_subscriptions").select("user_id, plan_code, status, ai_credits_used, ai_credits_allocated, whatsapp_alerts_used, whatsapp_alerts_allocated, expires_at, updated_at"),
     db.from("site_visitors").select("id", { count: "exact", head: true }),
     db.from("site_visitors").select("id", { count: "exact", head: true }).gte("visited_at", since24h),
     db.from("site_visitors").select("*").order("visited_at", { ascending: false }).limit(50),
@@ -122,7 +123,7 @@ export async function GET(request: Request) {
     db.from("ai_results").select("message_id, category, importance, model, input_tokens, output_tokens, triaged_at").order("triaged_at", { ascending: false }).limit(3000),
     db.from("summaries").select("id", { count: "exact", head: true }),
     db.from("error_logs").select("layer, severity, error_code, occurred_at").order("occurred_at", { ascending: false }).limit(2000),
-    db.from("email_accounts").select("id, user_id, provider, email_address, connection_status, last_successful_sync_at, watch_expiration, last_error_code, last_error_at, created_at").order("created_at", { ascending: false }).limit(100),
+    db.from("email_accounts").select("id, user_id, provider, granted_scopes, email_address, connection_status, last_successful_sync_at, watch_expiration, last_error_code, last_error_at, created_at").order("created_at", { ascending: false }).limit(100),
     db.from("email_messages").select("id, user_id").order("received_at", { ascending: false }).limit(5000),
     db.from("user_settings").select("user_id, notification_preferences").limit(5000),
     getLiveUsdToInrRate(),
@@ -490,6 +491,160 @@ export async function GET(request: Request) {
         .sort((a, b) => b.count - a.count),
     },
     mailboxes,
+    recent_activities: (() => {
+      const profileById = new Map(profiles.map((p) => [p.user_id, p]));
+      const items: Array<{
+        id: string;
+        kind: "new_user" | "sign_in" | "mailbox_connected" | "trial_exhausted" | "feedback";
+        title: string;
+        detail: string;
+        user_id: string | null;
+        user_name: string;
+        user_email: string;
+        meta_badge?: string;
+        occurred_at: string;
+      }> = [];
+
+      // 1. New user creations (account onboarding)
+      for (const p of profiles) {
+        if (!p.created_at) continue;
+        const name = (p.full_name || "").trim() || p.email.split("@")[0];
+        items.push({
+          id: `new_user_${p.user_id}`,
+          kind: "new_user",
+          title: `New user joined: ${name}`,
+          detail: `Account created with ${p.email}`,
+          user_id: p.user_id,
+          user_name: name,
+          user_email: p.email,
+          meta_badge: p.role === "super_admin" ? "Super Admin" : p.role === "admin" ? "Admin" : "New Account",
+          occurred_at: p.created_at,
+        });
+      }
+
+      // 2. Recent sign-ins & feedback from audit_logs
+      for (const log of auditRes.data || []) {
+        const meta = (log.metadata && typeof log.metadata === "object" ? log.metadata : {}) as Record<string, unknown>;
+        if (log.action === "USER_SIGNED_IN" || log.action === "USER_ONBOARDED") {
+          const prof = log.actor_id ? profileById.get(log.actor_id) : undefined;
+          const email = log.actor_email || prof?.email || "Unknown";
+          const name =
+            (typeof meta.full_name === "string" && meta.full_name) ||
+            prof?.full_name ||
+            email.split("@")[0];
+          items.push({
+            id: `audit_${log.id}`,
+            kind: log.action === "USER_ONBOARDED" ? "new_user" : "sign_in",
+            title:
+              log.action === "USER_ONBOARDED"
+                ? `Onboarding confirmed: ${name}`
+                : `User signed in: ${name}`,
+            detail: `${email}${typeof meta.method === "string" ? ` · via ${meta.method.toUpperCase()}` : ""}`,
+            user_id: log.actor_id || null,
+            user_name: name,
+            user_email: email,
+            meta_badge: log.action === "USER_ONBOARDED" ? "Onboarded" : "Sign-In",
+            occurred_at: log.created_at,
+          });
+        } else if (log.action === "TRIAL_EXTENSION_REQUESTED") {
+          const prof = log.actor_id ? profileById.get(log.actor_id) : undefined;
+          const email = log.actor_email || prof?.email || "User";
+          const name =
+            (typeof meta.full_name === "string" && meta.full_name) ||
+            prof?.full_name ||
+            email.split("@")[0];
+          const rating = typeof meta.rating === "number" ? meta.rating : null;
+          const note = typeof meta.note === "string" ? meta.note : "";
+          const tags = Array.isArray(meta.tags) ? meta.tags.filter((t): t is string => typeof t === "string") : [];
+          const summary = [tags.join(", "), note].filter(Boolean).join(" — ");
+          items.push({
+            id: `ext_${log.id}`,
+            kind: "trial_exhausted",
+            title: `+7d Beta Trial Requested: ${name}`,
+            detail: `${email}${summary ? ` · ${summary.slice(0, 140)}` : ""}`,
+            user_id: log.actor_id || null,
+            user_name: name,
+            user_email: email,
+            meta_badge: rating ? `+7d Request · ★${rating}/5` : "+7d Request",
+            occurred_at: log.created_at,
+          });
+        } else if (log.action === "LANDING_FEEDBACK_SUBMITTED") {
+          const email = log.actor_email || "Visitor";
+          const rating = typeof meta.rating === "number" ? meta.rating : null;
+          const msg = typeof meta.message === "string" ? meta.message : "";
+          items.push({
+            id: `fb_${log.id}`,
+            kind: "feedback",
+            title: `Feedback submitted by ${email}`,
+            detail: msg ? msg.slice(0, 140) : "Submitted website feedback",
+            user_id: log.actor_id || null,
+            user_name: email.split("@")[0],
+            user_email: email,
+            meta_badge: rating ? `★ ${rating}/5` : "Feedback",
+            occurred_at: log.created_at,
+          });
+        }
+      }
+
+      // 3. Connected mailboxes (who connected what mailbox and when)
+      for (const acc of mailboxesRes.data || []) {
+        const prof = profileById.get(acc.user_id);
+        const ownerEmail = prof?.email || acc.email_address;
+        const ownerName = (prof?.full_name || "").trim() || ownerEmail.split("@")[0];
+        const providerLabel = resolve_account_provider_label({
+          provider: acc.provider,
+          granted_scopes: (acc as { granted_scopes?: string[] | null }).granted_scopes,
+          email_address: acc.email_address,
+        });
+        items.push({
+          id: `mb_${acc.id}`,
+          kind: "mailbox_connected",
+          title: `Mailbox connected: ${acc.email_address}`,
+          detail: `Connected by ${ownerName} (${ownerEmail}) · ${providerLabel}`,
+          user_id: acc.user_id,
+          user_name: ownerName,
+          user_email: ownerEmail,
+          meta_badge: providerLabel,
+          occurred_at: acc.created_at,
+        });
+      }
+
+      // 4. Users who exhausted their 7-day free trial (100% quota used or expired)
+      for (const sub of subs) {
+        const prof = profileById.get(sub.user_id);
+        if (!prof) continue;
+        const used = Number(sub.ai_credits_used || 0);
+        const alloc = Number(sub.ai_credits_allocated || 150);
+        const quotaExhausted = alloc > 0 && used >= alloc;
+        const timeExpired = Boolean(sub.expires_at && Date.parse(sub.expires_at) <= nowMs);
+        const stopped = sub.status !== "active";
+        if (!quotaExhausted && !timeExpired && !stopped) continue;
+        const name = (prof.full_name || "").trim() || prof.email.split("@")[0];
+        const reasonText = quotaExhausted
+          ? `Used ${used} / ${alloc} emails (100% quota depleted)`
+          : timeExpired
+            ? `7-day trial ended on ${new Date(sub.expires_at).toLocaleDateString()}`
+            : `Trial status: ${sub.status}`;
+        items.push({
+          id: `trial_${sub.user_id}`,
+          kind: "trial_exhausted",
+          title: `Free trial exhausted: ${name}`,
+          detail: `${prof.email} · ${reasonText}`,
+          user_id: sub.user_id,
+          user_name: name,
+          user_email: prof.email,
+          meta_badge: quotaExhausted ? `${used}/${alloc} Used` : "Trial Ended",
+          occurred_at:
+            (sub as { updated_at?: string }).updated_at ||
+            sub.expires_at ||
+            now.toISOString(),
+        });
+      }
+
+      return items
+        .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at))
+        .slice(0, 60);
+    })(),
     mini_app_votes,
     mini_app_voters: miniAppVoters,
     recent_visitors: recentVisitorsRes.data || [],

@@ -11,7 +11,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   ArrowUpRight,
   Ban,
   Calendar,
@@ -25,14 +27,19 @@ import {
   Sparkles,
   Star,
   User,
+  X,
 } from "lucide-react";
-import { createSupabaseBrowserClient } from "@/database/supabase/browser";
-import { saveUserSettings } from "@/database/user-settings";
 import type { ConnectedAccount, EmailMessage, UserSettings } from "../dashboard-shell";
 import { ConfirmModal } from "../confirm-modal";
 import type { ClientEmailItem, PaginatedEmailsResponse } from "@/shared/types";
 import { decode_html_entities } from "@/shared/email-sanitizer";
-import { build_webmail_open_url, get_category_label } from "@/shared/labels";
+import {
+  build_webmail_open_url,
+  extract_sender_email,
+  format_mailbox_display_name,
+  get_category_label,
+  match_sender_priority_rules,
+} from "@/shared/labels";
 
 type DatePreset = "all" | "today" | "7d" | "30d" | "custom";
 
@@ -56,10 +63,14 @@ function toEmailDrawerShape(item: ClientEmailItem): EmailMessage {
   };
 }
 
-function extract_sender_email(senderRaw: string): string {
-  const match = senderRaw.match(/<([^>]+)>/);
-  const candidate = (match?.[1] || senderRaw).trim().toLowerCase();
-  return candidate.includes("@") ? candidate : senderRaw.trim().toLowerCase();
+type PendingRuleAction = {
+  kind: "add_vip" | "remove_vip" | "add_ignore" | "remove_ignore";
+  value: string;
+  matchedEntry?: string | null;
+};
+
+function normalize_entry(entry: string): string {
+  return entry.trim().toLowerCase().replace(/^<|>$/g, "");
 }
 
 export function EmailsBrowserTab({
@@ -75,6 +86,7 @@ export function EmailsBrowserTab({
   onSelectMessageMobile: (msg: EmailMessage) => void;
   onConnectGmail: () => void;
 }) {
+  const router = useRouter();
   const [items, setItems] = useState<ClientEmailItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [totalMatching, setTotalMatching] = useState(0);
@@ -92,12 +104,27 @@ export function EmailsBrowserTab({
   const [onlyActionItems, setOnlyActionItems] = useState(false);
   const [searchText, setSearchText] = useState("");
 
-  const [ruleFeedback, setRuleFeedback] = useState<string | null>(null);
+  const [ruleFeedback, setRuleFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [ruleSaving, setRuleSaving] = useState(false);
-  const [pendingRule, setPendingRule] = useState<{
-    kind: "vip" | "ignore";
-    value: string;
-  } | null>(null);
+  const [pendingRule, setPendingRule] = useState<PendingRuleAction | null>(null);
+  const [localRules, setLocalRules] = useState<{
+    instructions: string;
+    vipSenders: string[];
+    ignoreKeywords: string[];
+  }>({
+    instructions: userSettings?.custom_priority_rules?.instructions || "",
+    vipSenders: userSettings?.custom_priority_rules?.vipSenders || [],
+    ignoreKeywords: userSettings?.custom_priority_rules?.ignoreKeywords || [],
+  });
+
+  // Keep local rule badges in sync when parent settings update (e.g., from Settings tab or Drawer)
+  useEffect(() => {
+    setLocalRules({
+      instructions: userSettings?.custom_priority_rules?.instructions || "",
+      vipSenders: userSettings?.custom_priority_rules?.vipSenders || [],
+      ignoreKeywords: userSettings?.custom_priority_rules?.ignoreKeywords || [],
+    });
+  }, [userSettings?.custom_priority_rules]);
 
   const buildQueryParams = useCallback(
     (cursor?: string | null) => {
@@ -167,47 +194,100 @@ export function EmailsBrowserTab({
     return visibleItems.find((i) => i.id === selectedId) || visibleItems[0];
   }, [visibleItems, selectedId]);
 
-  const vipSenders = userSettings?.custom_priority_rules?.vipSenders || [];
-  const ignoreKeywords = userSettings?.custom_priority_rules?.ignoreKeywords || [];
+  const vipSenders = localRules.vipSenders;
+  const ignoreKeywords = localRules.ignoreKeywords;
 
   async function applySenderRule() {
     if (!pendingRule) return;
     setRuleSaving(true);
+    setRuleFeedback(null);
     try {
-      const supabase = createSupabaseBrowserClient();
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      const targetNorm = normalize_entry(pendingRule.value);
+      const matchedNorm = pendingRule.matchedEntry ? normalize_entry(pendingRule.matchedEntry) : "";
 
-      const nextVip =
-        pendingRule.kind === "vip" && !vipSenders.includes(pendingRule.value)
-          ? [...vipSenders, pendingRule.value]
-          : vipSenders;
-      const nextIgnore =
-        pendingRule.kind === "ignore" && !ignoreKeywords.includes(pendingRule.value)
-          ? [...ignoreKeywords, pendingRule.value]
-          : ignoreKeywords;
+      let nextVip = [...vipSenders];
+      let nextIgnore = [...ignoreKeywords];
+
+      if (pendingRule.kind === "add_vip") {
+        if (!nextVip.some((e) => normalize_entry(e) === targetNorm)) {
+          nextVip.push(targetNorm);
+        }
+        // Mutual exclusivity: remove from Ignored when marking as VIP
+        nextIgnore = nextIgnore.filter((e) => {
+          const n = normalize_entry(e);
+          return n !== targetNorm && (!matchedNorm || n !== matchedNorm);
+        });
+      } else if (pendingRule.kind === "remove_vip") {
+        nextVip = nextVip.filter((e) => {
+          const n = normalize_entry(e);
+          return n !== targetNorm && (!matchedNorm || n !== matchedNorm);
+        });
+      } else if (pendingRule.kind === "add_ignore") {
+        if (!nextIgnore.some((e) => normalize_entry(e) === targetNorm)) {
+          nextIgnore.push(targetNorm);
+        }
+        // Mutual exclusivity: remove from VIP when ignoring sender
+        nextVip = nextVip.filter((e) => {
+          const n = normalize_entry(e);
+          return n !== targetNorm && (!matchedNorm || n !== matchedNorm);
+        });
+      } else if (pendingRule.kind === "remove_ignore") {
+        nextIgnore = nextIgnore.filter((e) => {
+          const n = normalize_entry(e);
+          return n !== targetNorm && (!matchedNorm || n !== matchedNorm);
+        });
+      }
 
       const nextRules = {
-        instructions: userSettings?.custom_priority_rules?.instructions || "",
+        instructions: localRules.instructions || "",
         vipSenders: nextVip,
         ignoreKeywords: nextIgnore,
       };
 
-      const { error } = await saveUserSettings(supabase, {
-        user_id: user.id,
-        custom_priority_rules: nextRules,
-        updated_at: new Date().toISOString(),
+      const res = await fetch("/api/settings/pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ custom_priority_rules: nextRules }),
       });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        custom_priority_rules?: {
+          instructions: string;
+          vipSenders: string[];
+          ignoreKeywords: string[];
+        };
+      };
 
-      if (!error) {
-        onUpdateUserSettings?.({ custom_priority_rules: nextRules });
-        setRuleFeedback(
-          pendingRule.kind === "vip"
-            ? `Added "${pendingRule.value}" to your VIP Senders list.`
-            : `Added "${pendingRule.value}" to your Ignored list.`,
-        );
-        setTimeout(() => setRuleFeedback(null), 3500);
+      if (!res.ok || !data.success) {
+        setRuleFeedback({
+          kind: "err",
+          text: data.error || "Could not update sender rule. Please try again.",
+        });
+        return;
       }
+
+      const savedRules = data.custom_priority_rules || nextRules;
+      setLocalRules(savedRules);
+      onUpdateUserSettings?.({ custom_priority_rules: savedRules });
+      router.refresh();
+
+      const feedbackText =
+        pendingRule.kind === "add_vip"
+          ? `"${pendingRule.value}" is now marked as a VIP Sender.`
+          : pendingRule.kind === "remove_vip"
+            ? `Removed "${pendingRule.value}" from your VIP Senders list.`
+            : pendingRule.kind === "add_ignore"
+              ? `"${pendingRule.value}" is now ignored. Future emails from this sender will be skipped.`
+              : `Removed "${pendingRule.value}" from your Ignored list.`;
+
+      setRuleFeedback({ kind: "ok", text: feedbackText });
+      setTimeout(() => setRuleFeedback((prev) => (prev?.text === feedbackText ? null : prev)), 4000);
+    } catch {
+      setRuleFeedback({
+        kind: "err",
+        text: "Network error while saving sender rule. Please try again.",
+      });
     } finally {
       setRuleSaving(false);
       setPendingRule(null);
@@ -284,22 +364,6 @@ export function EmailsBrowserTab({
         )}
       </div>
 
-      {ruleFeedback && (
-        <div
-          style={{
-            padding: "10px 14px",
-            borderRadius: 10,
-            background: "var(--priority-surface)",
-            border: "1px solid var(--priority-line)",
-            color: "var(--ink)",
-            fontSize: "0.84rem",
-            fontWeight: 600,
-          }}
-        >
-          {ruleFeedback}
-        </div>
-      )}
-
       {/* Filter Toolbar */}
       <div className="eb-toolbar">
         <div style={{ position: "relative", flex: "1 1 220px", minWidth: 180 }}>
@@ -348,7 +412,11 @@ export function EmailsBrowserTab({
             <option value="">All Mailboxes</option>
             {accounts.map((acc) => (
               <option key={acc.id} value={acc.id}>
-                {acc.email_address}
+                {format_mailbox_display_name(
+                  acc.email_address,
+                  userSettings?.mailbox_settings?.[acc.id],
+                  { include_email: true },
+                )}
               </option>
             ))}
           </select>
@@ -389,6 +457,11 @@ export function EmailsBrowserTab({
           <div className="eb-list-pane">
             {visibleItems.map((item) => {
               const isSelected = activeItem?.id === item.id;
+              const rowRule = match_sender_priority_rules({
+                sender_raw: item.sender_raw,
+                vip_senders: vipSenders,
+                ignore_keywords: ignoreKeywords,
+              });
               return (
                 <button
                   key={item.id}
@@ -418,6 +491,40 @@ export function EmailsBrowserTab({
                     <span style={{ fontSize: "0.7rem", fontWeight: 650, padding: "2px 8px", borderRadius: 999, background: "var(--surface-muted)", color: "var(--ink)" }}>
                       {get_category_label(item.category)}
                     </span>
+                    {rowRule.is_vip && (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 3,
+                          fontSize: "0.7rem",
+                          fontWeight: 700,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: "var(--brand-plum)",
+                          color: "var(--brand-plum-text)",
+                        }}
+                      >
+                        <Star size={10} fill="currentColor" /> VIP
+                      </span>
+                    )}
+                    {rowRule.is_ignored_sender && (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 3,
+                          fontSize: "0.7rem",
+                          fontWeight: 700,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: "rgba(184, 59, 49, 0.14)",
+                          color: "#b83b31",
+                        }}
+                      >
+                        <Ban size={10} /> Ignored
+                      </span>
+                    )}
                     {item.summary_text && (
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "0.72rem", color: "var(--brand-plum)", fontWeight: 600 }}>
                         <Sparkles size={11} /> Summary
@@ -448,14 +555,61 @@ export function EmailsBrowserTab({
           </div>
 
           {/* Right: Sticky Desktop Live Reader Pane */}
-          {activeItem && (
+          {activeItem && (() => {
+            const activeRule = match_sender_priority_rules({
+              sender_raw: activeItem.sender_raw,
+              vip_senders: vipSenders,
+              ignore_keywords: ignoreKeywords,
+            });
+            const senderEmail = activeRule.sender_email || extract_sender_email(activeItem.sender_raw);
+            return (
             <article className="eb-reader-pane" aria-label="Selected email details">
               {/* Subject & Quick Actions */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap", paddingBottom: 14, borderBottom: "1px solid var(--line)" }}>
                 <div style={{ flex: 1, minWidth: 200 }}>
-                  <span style={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.08em", color: "var(--eyebrow)", textTransform: "uppercase" }}>
-                    {get_category_label(activeItem.category)}
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: "0.08em", color: "var(--eyebrow)", textTransform: "uppercase" }}>
+                      {get_category_label(activeItem.category)}
+                    </span>
+                    {activeRule.is_vip && (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontSize: "0.66rem",
+                          fontWeight: 750,
+                          letterSpacing: "0.05em",
+                          textTransform: "uppercase",
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: "var(--brand-plum)",
+                          color: "var(--brand-plum-text)",
+                        }}
+                      >
+                        <Star size={10} fill="currentColor" /> VIP Sender
+                      </span>
+                    )}
+                    {activeRule.is_ignored_sender && (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontSize: "0.66rem",
+                          fontWeight: 750,
+                          letterSpacing: "0.05em",
+                          textTransform: "uppercase",
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: "rgba(184, 59, 49, 0.14)",
+                          color: "#b83b31",
+                        }}
+                      >
+                        <Ban size={10} /> Ignored Sender
+                      </span>
+                    )}
+                  </div>
                   <h2 style={{ margin: "4px 0 0", fontSize: "1.18rem", fontWeight: 750, color: "var(--ink)", lineHeight: 1.3 }}>
                     {decode_html_entities(activeItem.subject)}
                   </h2>
@@ -487,7 +641,7 @@ export function EmailsBrowserTab({
                 })()}
               </div>
 
-              {/* Metadata + 1-Click VIP / Ignore Sender */}
+              {/* Metadata + 1-Click VIP / Ignore Sender Toggles */}
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "12px 14px", borderRadius: 10, background: "var(--surface-muted)" }}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: "0.8rem" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--ink)", fontWeight: 650 }}>
@@ -495,29 +649,121 @@ export function EmailsBrowserTab({
                   </span>
                   <span style={{ color: "var(--muted)" }}>
                     {new Date(activeItem.received_at).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}
-                    {activeItem.mailbox_email ? ` · via ${activeItem.mailbox_email}` : ""}
+                    {(() => {
+                      const matchedAcc = accounts.find((a) => a.id === activeItem.account_id);
+                      const label = format_mailbox_display_name(
+                        matchedAcc?.email_address || activeItem.mailbox_email,
+                        userSettings?.mailbox_settings?.[activeItem.account_id],
+                        { include_email: true },
+                      );
+                      return label ? ` · via ${label}` : "";
+                    })()}
                   </span>
                 </div>
 
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   <button
                     type="button"
-                    className="secondary-button"
-                    style={{ padding: "5px 10px", borderRadius: 7, fontSize: "0.75rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 5 }}
-                    onClick={() => setPendingRule({ kind: "vip", value: extract_sender_email(activeItem.sender_raw) })}
+                    aria-pressed={activeRule.is_vip}
+                    className={activeRule.is_vip ? undefined : "secondary-button"}
+                    disabled={ruleSaving || !senderEmail}
+                    style={{
+                      padding: "5px 11px",
+                      borderRadius: 7,
+                      fontSize: "0.75rem",
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      cursor: ruleSaving ? "not-allowed" : "pointer",
+                      ...(activeRule.is_vip
+                        ? {
+                            background: "var(--brand-plum)",
+                            color: "var(--brand-plum-text)",
+                            border: "1px solid var(--brand-plum)",
+                          }
+                        : {}),
+                    }}
+                    onClick={() =>
+                      setPendingRule({
+                        kind: activeRule.is_vip ? "remove_vip" : "add_vip",
+                        value: senderEmail,
+                        matchedEntry: activeRule.matched_vip_entry,
+                      })
+                    }
                   >
-                    <Star size={12} /> Mark VIP
+                    <Star size={12} fill={activeRule.is_vip ? "currentColor" : "none"} />
+                    <span>{activeRule.is_vip ? "VIP Sender" : "Mark VIP"}</span>
                   </button>
                   <button
                     type="button"
-                    className="secondary-button"
-                    style={{ padding: "5px 10px", borderRadius: 7, fontSize: "0.75rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 5 }}
-                    onClick={() => setPendingRule({ kind: "ignore", value: extract_sender_email(activeItem.sender_raw) })}
+                    aria-pressed={activeRule.is_ignored_sender}
+                    className={activeRule.is_ignored_sender ? undefined : "secondary-button"}
+                    disabled={ruleSaving || !senderEmail}
+                    style={{
+                      padding: "5px 11px",
+                      borderRadius: 7,
+                      fontSize: "0.75rem",
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      cursor: ruleSaving ? "not-allowed" : "pointer",
+                      ...(activeRule.is_ignored_sender
+                        ? {
+                            background: "rgba(184, 59, 49, 0.14)",
+                            color: "#b83b31",
+                            border: "1px solid rgba(184, 59, 49, 0.38)",
+                          }
+                        : {}),
+                    }}
+                    onClick={() =>
+                      setPendingRule({
+                        kind: activeRule.is_ignored_sender ? "remove_ignore" : "add_ignore",
+                        value: senderEmail,
+                        matchedEntry: activeRule.matched_ignore_entry,
+                      })
+                    }
                   >
-                    <Ban size={12} /> Ignore Sender
+                    <Ban size={12} />
+                    <span>{activeRule.is_ignored_sender ? "Sender Ignored" : "Ignore Sender"}</span>
                   </button>
                 </div>
               </div>
+
+              {/* Inline feedback banner directly below the sender bar so it is always visible */}
+              {ruleFeedback && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  style={{
+                    padding: "10px 13px",
+                    borderRadius: 10,
+                    background: ruleFeedback.kind === "ok" ? "var(--priority-surface)" : "rgba(184, 59, 49, 0.12)",
+                    border: `1px solid ${ruleFeedback.kind === "ok" ? "var(--priority-line)" : "rgba(184, 59, 49, 0.35)"}`,
+                    color: ruleFeedback.kind === "ok" ? "var(--ink)" : "#b83b31",
+                    fontSize: "0.82rem",
+                    fontWeight: 600,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                    {ruleFeedback.kind === "ok" ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+                    <span>{ruleFeedback.text}</span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Dismiss status message"
+                    onClick={() => setRuleFeedback(null)}
+                    style={{ border: 0, background: "transparent", color: "inherit", padding: 2, cursor: "pointer" }}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
 
               {/* Smart Summary & Action Items */}
               {activeItem.summary_text && (
@@ -571,23 +817,37 @@ export function EmailsBrowserTab({
                 </div>
               </div>
             </article>
-          )}
+            );
+          })()}
         </div>
       )}
 
       {/* Confirmation Modal for 1-Click VIP / Ignore Rule */}
       <ConfirmModal
         isOpen={Boolean(pendingRule)}
-        title={pendingRule?.kind === "vip" ? "Mark sender as VIP?" : "Ignore future emails from this sender?"}
+        title={
+          pendingRule?.kind === "add_vip"
+            ? "Mark sender as VIP?"
+            : pendingRule?.kind === "remove_vip"
+              ? "Remove sender from VIP?"
+              : pendingRule?.kind === "add_ignore"
+                ? "Ignore future emails from this sender?"
+                : "Stop ignoring this sender?"
+        }
         description={
-          pendingRule?.kind === "vip"
-            ? `Always treat emails from "${pendingRule.value}" as important and send instant WhatsApp alerts?`
-            : `Automatically skip future emails matching "${pendingRule?.value}" so they don't alert you or use your email allowance?`
+          pendingRule?.kind === "add_vip"
+            ? `Always treat emails from "${pendingRule.value}" as important and send instant WhatsApp alerts? If this sender was ignored, they will be removed from your Ignored list.`
+            : pendingRule?.kind === "remove_vip"
+              ? `Stop giving "${pendingRule.value}" VIP priority? Future emails from this sender will follow your normal summary rules.`
+              : pendingRule?.kind === "add_ignore"
+                ? `Automatically skip future emails from "${pendingRule.value}" so they don't alert you or use your email allowance? If this sender was VIP, they will be removed from your VIP list.`
+                : `Allow future emails from "${pendingRule?.value || ""}" to be summarized normally again?`
         }
         confirmLabel="Confirm"
         cancelLabel="Cancel"
-        isDestructive={pendingRule?.kind === "ignore"}
+        isDestructive={pendingRule?.kind === "add_ignore" || pendingRule?.kind === "remove_vip"}
         isLoading={ruleSaving}
+        icon={pendingRule?.kind.includes("vip") ? <Star size={20} /> : <Ban size={20} />}
         onConfirm={() => void applySenderRule()}
         onClose={() => setPendingRule(null)}
       />

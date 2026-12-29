@@ -11,6 +11,7 @@ import {
 import { logLayerError } from "@/common/logging/layer-logger";
 import { check_whatsapp_quota, consume_whatsapp_alert } from "@/modules/billing/credits.service";
 import { is_within_quiet_hours, type QuietHoursConfig } from "@/shared/credits";
+import { get_mailbox_setting } from "@/shared/labels";
 
 export function providerMessageId(result: unknown): string | null {
     const r = result as {
@@ -97,12 +98,19 @@ export async function runDeliveryOutbox(
         const { data: s, error: settingsError } = await db.from("user_settings").select("notification_preferences,whatsapp_destination").eq("user_id", item.user_id).single();
         if (settingsError)
             throw settingsError;
-        const { data: m, error: messageError } = await db.from("email_messages").select("received_at").eq("id", item.message_id).single();
+        const { data: m, error: messageError } = await db.from("email_messages").select("received_at, account_id").eq("id", item.message_id).single();
         if (messageError)
             throw messageError;
         const prefs = s.notification_preferences || {};
             if (!getPipelineControls(prefs).send_whatsapp || prefs.notify_on_important === false || s.whatsapp_destination !== item.destination || !afterResume(m.received_at, prefs.deliver_after) || Date.now() - Date.parse(m.received_at) > 86400000) {
                 await db.from("delivery_outbox").update({ status: "skipped", error_code: "DELIVERY_POLICY_CHANGED", lease_owner: null, lease_expires_at: null }).eq("id", item.id).eq("lease_owner", owner).throwOnError();
+                skipped++;
+                continue;
+            }
+
+            // Per-mailbox Mute WhatsApp guard (handles mailboxes muted while an alert is queued)
+            if (get_mailbox_setting(prefs, (m as { account_id?: string }).account_id).delivery_mode === "mute_whatsapp") {
+                await db.from("delivery_outbox").update({ status: "skipped", error_code: "MAILBOX_WHATSAPP_MUTED", lease_owner: null, lease_expires_at: null }).eq("id", item.id).eq("lease_owner", owner).throwOnError();
                 skipped++;
                 continue;
             }

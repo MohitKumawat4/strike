@@ -16,6 +16,10 @@ import type {
 } from "../pipeline.types";
 import type { ExecutionLayer } from "@/common/logging/layer-logger.types";
 import { afterResume } from "@/common/pipeline-controls";
+import {
+  get_mailbox_setting,
+  match_sender_priority_rules,
+} from "@/shared/labels";
 
 export class AiTriageCheckpoint implements IPipelineCheckpoint {
   readonly id = "triage" as const;
@@ -29,6 +33,9 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
    * - The email arrived before Smart Summaries was turned on (`ai_after` cutoff)
    */
   canExecute(context: PipelineContext): boolean {
+    // Security & Cost Gate: never run AI summarization until a WhatsApp number is linked
+    if (!context.settings?.whatsapp_destination?.trim()) return false;
+
     if (!context.controls.use_ai) return false;
 
     // Skip AI triage for historical emails older than 24 hours
@@ -93,18 +100,47 @@ export class AiTriageCheckpoint implements IPipelineCheckpoint {
       outputTokens: result.outputTokens,
     };
 
+    // Enforce per-mailbox delivery mode and VIP/Ignore sender rules deterministically
+    const mailbox_setting = get_mailbox_setting(
+      settings?.notification_preferences,
+      message.account_id,
+    );
+    const is_strict_important = mailbox_setting.delivery_mode === "strict_important";
+
+    const sender_rule = match_sender_priority_rules({
+      sender_raw: message.sender?.raw,
+      subject: message.subject,
+      vip_senders: settings?.custom_priority_rules?.vipSenders,
+      ignore_keywords: settings?.custom_priority_rules?.ignoreKeywords,
+    });
+
+    if (sender_rule.is_vip) {
+      ai.category = "important";
+      ai.importance = Math.max(ai.importance, 0.9);
+    }
+
     // Determine if the email warrants WhatsApp delivery:
-    // Exclude noise (spam / promotional), and deliver anything important, above threshold,
-    // OR any non-noise email that carries real extracted action items / reminders.
+    // - VIP sender: always deliver
+    // - Manual Ignore sender/keyword: never deliver
+    // - AI spam/promotional noise: skip WhatsApp
+    // - Default ("all_non_spam"): deliver every non-spam, non-promo summarized email so no
+    //   general/normal message is silently swallowed after spending an AI summary credit
+    // - "strict_important": only deliver important, above-threshold, or action-item emails
     const importanceThreshold = Number(settings?.importance_threshold ?? 0.5);
     const isNoiseCategory =
-      result.result.category === "spam" || result.result.category === "promotional";
+      ai.category === "spam" || ai.category === "promotional";
     const hasActionItems = Boolean(
       result.result.extracted_items?.some((item) => item?.action && item.action.trim().length > 0),
     );
-    const isImportant =
-      result.result.category === "important" ||
-      (!isNoiseCategory && (result.result.importance >= importanceThreshold || hasActionItems));
+    const isImportant = sender_rule.is_vip
+      ? true
+      : sender_rule.is_ignored_sender || sender_rule.is_ignored_subject
+        ? false
+        : isNoiseCategory
+          ? false
+          : is_strict_important
+            ? ai.category === "important" || ai.importance >= importanceThreshold || hasActionItems
+            : true;
 
     // Check if the triage response included an inline summary
     const hasSummary = Boolean(result.result.summary_text);

@@ -127,6 +127,135 @@ async function send_otp_via_smtp(to_email: string, otp: string): Promise<boolean
   }
 }
 
+const OWNER_ALERT_EMAIL = "mohitkumawatwork@gmail.com";
+
+function escape_alert_html(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Sends a concise real-time activity alert email to the Strike owner
+ * (mohitkumawatwork@gmail.com) via Nodemailer SMTP whenever a user signs in,
+ * onboards, connects a mailbox, or exhausts their 7-day free trial.
+ */
+export async function notify_owner_activity_via_smtp(params: {
+  event_type: "sign_in" | "sign_up" | "onboarded" | "mailbox_connected" | "trial_exhausted";
+  user_email: string;
+  user_name?: string | null;
+  headline: string;
+  details: Array<{ label: string; value: string }>;
+  timestamp_iso?: string;
+}): Promise<boolean> {
+  const host = process.env.SMTP_HOST?.trim();
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS;
+  if (!host || !user || !pass) {
+    return false;
+  }
+
+  const parsed_port = Number(process.env.SMTP_PORT || 465);
+  const port = Number.isFinite(parsed_port) && parsed_port > 0 ? parsed_port : 465;
+  const from_address = process.env.SMTP_FROM?.trim() || `Strike Alerts <${user}>`;
+  const ts = params.timestamp_iso || new Date().toISOString();
+  const ist_time = new Date(ts).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+
+  const badge_label =
+    params.event_type === "sign_up" || params.event_type === "onboarded"
+      ? "NEW USER ONBOARDING"
+      : params.event_type === "mailbox_connected"
+        ? "NEW MAILBOX CONNECTED"
+        : params.event_type === "trial_exhausted"
+          ? "FREE TRIAL EXHAUSTED"
+          : "USER SIGN-IN";
+
+  const rows_html = [
+    { label: "User", value: params.user_name ? `${params.user_name} (${params.user_email})` : params.user_email },
+    ...params.details,
+    { label: "Time (IST)", value: `${ist_time} IST` },
+  ]
+    .map(
+      (r) =>
+        `<tr>
+          <td style="padding:8px 10px;border-bottom:1px solid #e6ebdf;font-size:13px;color:#66715c;font-weight:600;width:36%;">${escape_alert_html(r.label)}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e6ebdf;font-size:13px;color:#1e2821;font-weight:700;">${escape_alert_html(r.value)}</td>
+        </tr>`,
+    )
+    .join("");
+
+  const html = `<!doctype html>
+<html>
+  <body style="margin:0;padding:20px 12px;background:#f5f6f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #dfe5d7;border-radius:14px;overflow:hidden;">
+      <div style="background:#1e2821;padding:18px 22px;color:#f5f6f0;">
+        <div style="font-size:16px;font-weight:800;color:#d6f58a;">strike. <span style="font-size:11px;font-weight:700;opacity:0.8;margin-left:6px;">ADMIN ALERT</span></div>
+        <div style="margin-top:8px;display:inline-block;padding:3px 9px;border-radius:999px;background:rgba(214,245,138,0.16);color:#d6f58a;font-size:10.5px;font-weight:700;letter-spacing:0.06em;">
+          ${escape_alert_html(badge_label)}
+        </div>
+        <h2 style="margin:10px 0 0;font-size:18px;color:#ffffff;line-height:1.3;">${escape_alert_html(params.headline)}</h2>
+      </div>
+      <div style="padding:18px 22px;">
+        <table style="width:100%;border-collapse:collapse;">${rows_html}</table>
+        <div style="margin-top:18px;">
+          <a href="https://strike.mohitkumawat.in/admin" style="display:inline-block;padding:10px 16px;border-radius:9px;background:#1e2821;color:#d6f58a;font-weight:700;font-size:13px;text-decoration:none;">
+            Open Admin Console
+          </a>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>`;
+
+  const text = [
+    `[Strike ${badge_label}]`,
+    params.headline,
+    "",
+    `User: ${params.user_name ? `${params.user_name} (${params.user_email})` : params.user_email}`,
+    ...params.details.map((d) => `${d.label}: ${d.value}`),
+    `Time (IST): ${ist_time} IST`,
+    "",
+    "Admin Console: https://strike.mohitkumawat.in/admin",
+  ].join("\n");
+
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    requireTLS: port === 587,
+    auth: { user, pass },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+  });
+
+  try {
+    await transporter.sendMail({
+      from: from_address,
+      to: OWNER_ALERT_EMAIL,
+      subject: `[Strike] ${params.headline}`,
+      text,
+      html,
+    });
+    return true;
+  } catch (err) {
+    console.error("Owner SMTP alert delivery failed:", err instanceof Error ? err.message : err);
+    return false;
+  } finally {
+    transporter.close();
+  }
+}
+
 /** Fallback 2FA transport: sends a 6-digit OTP email via Resend.com REST API. */
 async function send_otp_via_resend(to_email: string, otp: string): Promise<boolean> {
   const api_key = process.env.RESEND_API_KEY?.trim();

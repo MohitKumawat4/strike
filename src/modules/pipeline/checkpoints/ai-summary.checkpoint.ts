@@ -29,6 +29,9 @@ export class AiSummaryCheckpoint implements IPipelineCheckpoint {
    * - The triage checkpoint already produced an inline summary (status = SUMMARY_READY)
    */
   canExecute(context: PipelineContext): boolean {
+    // Security & Cost Gate: never run AI summarization until a WhatsApp number is linked
+    if (!context.settings?.whatsapp_destination?.trim()) return false;
+
     if (!context.controls.use_ai) return false;
 
     // Skip AI summarization for historical emails older than 24 hours (matches AiTriageCheckpoint)
