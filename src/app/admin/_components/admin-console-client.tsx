@@ -15,10 +15,12 @@ import { useTheme } from "next-themes";
 import {
   Activity,
   AlertTriangle,
+  ArchiveRestore,
   ArrowUpRight,
   Bell,
   Building2,
   Calculator,
+  Calendar,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -40,8 +42,10 @@ import {
   Menu,
   MessageSquare,
   Moon,
+  Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Shield,
@@ -49,6 +53,7 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Star,
   Sun,
   Trash2,
   UserCog,
@@ -206,13 +211,135 @@ type PerUserCostRow = {
 };
 
 type AdminUserRow = UserProfile & {
+  is_list_deleted?: boolean;
+  list_deleted_at?: string | null;
+  list_deleted_by?: string | null;
+  trial_session_count?: number;
   subscription: UserSubscription | null;
+  contact?: {
+    whatsapp_destination: string | null;
+    window_status: string | null;
+    first_mailbox_connected_at: string | null;
+  };
+  feedback_summary?: {
+    count: number;
+    latest_rating: number | null;
+    latest_sentiment: string | null;
+  };
   metrics?: {
     mailbox_count: number;
     email_count: number;
     delivery_count: number;
     error_count: number;
   };
+};
+
+type UserTrialSessionRow = {
+  session_number: number;
+  is_current: boolean;
+  status: "active" | "expired" | "cancelled" | "archived";
+  plan_code: string;
+  starts_at: string;
+  ends_at: string;
+  original_expires_at: string;
+  ai_credits_used: number;
+  ai_credits_allocated: number;
+  whatsapp_alerts_used: number;
+  whatsapp_alerts_allocated: number;
+  emails_synced_in_window: number;
+  archived_at: string | null;
+  archived_by: string | null;
+};
+
+type UserDossierPayload = {
+  profile: UserProfile;
+  is_list_deleted: boolean;
+  list_deleted_at: string | null;
+  list_deleted_by: string | null;
+  subscription: UserSubscription | null;
+  trial_sessions: UserTrialSessionRow[];
+  timeline: {
+    account_created_at: string | null;
+    email_verified_at: string | null;
+    last_sign_in_at: string | null;
+    first_mailbox_connected_at: string | null;
+    trial_started_at: string | null;
+    trial_ends_at: string | null;
+    is_trial_ended: boolean;
+  };
+  contact_and_preferences: {
+    whatsapp_destination: string | null;
+    window_status: "OPEN" | "CLOSED";
+    window_expires_at: string | null;
+    pipeline: {
+      receive_emails: boolean;
+      filter_unwanted: boolean;
+      use_ai: boolean;
+      send_whatsapp: boolean;
+    };
+    summary_style: string;
+    include_action_items: boolean;
+    digest_schedule: string;
+    digest_default_period: string;
+    quiet_hours: { enabled: boolean; start: string; end: string };
+    vip_senders: string[];
+    ignore_keywords: string[];
+    mini_app_interests: string[];
+  };
+  mailboxes: Array<{
+    id: string;
+    email_address: string;
+    provider: string;
+    provider_label: string;
+    connection_status: string;
+    connected_at: string;
+    last_successful_sync_at: string | null;
+    watch_expiration: string | null;
+    last_error_code: string | null;
+    last_error_at: string | null;
+    email_count: number;
+  }>;
+  delivery_breakdown: {
+    total: number;
+    delivered: number;
+    pending: number;
+    failed: number;
+    latest_delivery_at: string | null;
+    total_emails_tracked: number;
+  };
+  feedback: Array<{
+    id: string;
+    email: string;
+    rating: number;
+    sentiment: string;
+    tags: string[];
+    message: string;
+    submitted_at: string;
+  }>;
+  credit_ledger: Array<{
+    id: string;
+    delta: number;
+    reason: string;
+    balance_after: number;
+    created_at: string;
+  }>;
+  audit_trail: Array<{
+    id: string;
+    actor_email: string | null;
+    actor_role: string;
+    action: string;
+    target_type: string;
+    metadata: Record<string, unknown>;
+    created_at: string;
+  }>;
+  recent_errors: Array<{
+    id: string;
+    layer: string;
+    severity: string;
+    error_code: string;
+    error_message: string;
+    created_at: string;
+  }>;
 };
 
 type MailboxHealthRow = {
@@ -366,6 +493,19 @@ function format_relative_time(iso: string | null | undefined): string {
   return new Date(iso).toLocaleDateString();
 }
 
+function format_exact_datetime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 function get_initials(name: string | null | undefined, email: string): string {
   const src = (name || email || "AD").trim();
   const parts = src.split(/\s+/);
@@ -456,6 +596,12 @@ export function AdminConsoleClient({
     onConfirm: () => Promise<void>;
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+
+  // 360° User & Contact Dossier Drawer state
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [userDossier, setUserDossier] = useState<UserDossierPayload | null>(null);
+  const [dossierLoading, setDossierLoading] = useState(false);
+  const [dossierError, setDossierError] = useState<string | null>(null);
 
   // Super Admin WhatsApp Template Studio state (Claude Haiku 5.5 + Meta WABA)
   const [metaTemplates, setMetaTemplates] = useState<MetaTemplateItem[]>([]);
@@ -662,6 +808,39 @@ export function AdminConsoleClient({
 
   /* ══════ Data Loaders end here ══════ */
 
+  const openUserDossier = useCallback(async (userId: string) => {
+    setSelectedUserId(userId);
+    setDossierLoading(true);
+    setDossierError(null);
+    try {
+      const res = await fetch(`/api/admin/users?user_id=${encodeURIComponent(userId)}`, {
+        cache: "no-store",
+      });
+      const data = (await res.json()) as { dossier?: UserDossierPayload; error?: string };
+      if (!res.ok || !data.dossier) {
+        setDossierError(data.error || "Could not load user dossier.");
+        return;
+      }
+      setUserDossier(data.dossier);
+    } catch {
+      setDossierError("Network error while loading user details.");
+    } finally {
+      setDossierLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedUserId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !confirmState?.open) {
+        setSelectedUserId(null);
+        setUserDossier(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedUserId, confirmState?.open]);
+
   function askConfirm(title: string, description: string, onConfirm: () => Promise<void>, destructive = false) {
     setConfirmState({ open: true, title, description, destructive, onConfirm });
   }
@@ -673,6 +852,9 @@ export function AdminConsoleClient({
       await confirmState.onConfirm();
       setConfirmState(null);
       await loadAll(false);
+      if (selectedUserId) {
+        await openUserDossier(selectedUserId);
+      }
       if (tab === "error_logs") await loadErrorLogs();
     } finally {
       setConfirmBusy(false);
@@ -689,15 +871,30 @@ export function AdminConsoleClient({
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return users.filter((u) => {
+      if (u.is_list_deleted) return false;
       if (userStatusFilter !== "all" && u.status !== userStatusFilter) return false;
       if (!q) return true;
       return (
         u.email.toLowerCase().includes(q) ||
         (u.full_name || "").toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q)
+        u.role.toLowerCase().includes(q) ||
+        (u.contact?.whatsapp_destination || "").toLowerCase().includes(q)
       );
     });
   }, [users, userSearch, userStatusFilter]);
+
+  const deletedUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (!u.is_list_deleted) return false;
+      if (!q) return true;
+      return (
+        u.email.toLowerCase().includes(q) ||
+        (u.full_name || "").toLowerCase().includes(q) ||
+        (u.contact?.whatsapp_destination || "").toLowerCase().includes(q)
+      );
+    });
+  }, [users, userSearch]);
 
   const errorLayersAvailable = useMemo(() => {
     const set = new Set<string>();
@@ -2467,7 +2664,7 @@ export function AdminConsoleClient({
                     <div>
                       <h1 className="adm-page-title">Users &amp; Quota Management</h1>
                       <p className="adm-page-sub">
-                        Inspect every client&apos;s synced emails, connected mailboxes, AI credit balance, WhatsApp alerts, and account status.
+                        Click any row to inspect the user&apos;s full profile, WhatsApp contact, connected mailboxes, multi-session 7-day trial history, and feedback.
                       </p>
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -2477,7 +2674,7 @@ export function AdminConsoleClient({
                           className="adm-input"
                           value={userSearch}
                           onChange={(e) => setUserSearch(e.target.value)}
-                          placeholder="Search name, email, role…"
+                          placeholder="Search name, email, phone…"
                           style={{ paddingLeft: 32, width: 240 }}
                         />
                       </div>
@@ -2495,17 +2692,26 @@ export function AdminConsoleClient({
                     </div>
                   </div>
 
+                  {/* Active Directory Table */}
                   <div className="adm-card">
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+                      <strong style={{ fontSize: 13.5, color: "var(--ink)" }}>
+                        Active Directory ({filteredUsers.length})
+                      </strong>
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        Tip: Click any user row to open full Contact &amp; Trial Dossier
+                      </span>
+                    </div>
                     <div className="adm-table-wrap">
                       <table className="adm-table">
                         <thead>
                           <tr>
-                            <th>User</th>
+                            <th>User &amp; Contact</th>
                             <th>Role &amp; Status</th>
                             <th>Activity Map</th>
-                            <th style={{ minWidth: 165 }}>AI Credits</th>
-                            <th style={{ minWidth: 165 }}>WhatsApp Alerts</th>
-                            <th>Last Login</th>
+                            <th style={{ minWidth: 160 }}>AI Credits</th>
+                            <th style={{ minWidth: 160 }}>WhatsApp Alerts</th>
+                            <th>Trial &amp; Login</th>
                             <th>Controls</th>
                           </tr>
                         </thead>
@@ -2517,16 +2723,42 @@ export function AdminConsoleClient({
                             const waUsed = u.subscription?.whatsapp_alerts_used ?? 0;
                             const waTotal = u.subscription?.whatsapp_alerts_allocated ?? 0;
                             const waPct = waTotal > 0 ? Math.min(100, Math.round((waUsed / waTotal) * 100)) : 0;
+                            const trialEnded = Boolean(
+                              u.subscription &&
+                                (u.subscription.status !== "active" || Date.parse(u.subscription.expires_at) <= Date.now()),
+                            );
+                            const sessionCount = u.trial_session_count || (u.subscription ? 1 : 0);
+
                             return (
-                              <tr key={u.user_id}>
+                              <tr
+                                key={u.user_id}
+                                onClick={() => void openUserDossier(u.user_id)}
+                                style={{ cursor: "pointer" }}
+                                title="Click to inspect full user profile, trial timeline, mailboxes & feedback"
+                              >
                                 <td>
                                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                    <span className="adm-user-avatar" style={{ width: 32, height: 32 }}>
+                                    <span className="adm-user-avatar" style={{ width: 34, height: 34, flexShrink: 0 }}>
                                       {get_initials(u.full_name, u.email)}
                                     </span>
-                                    <div>
+                                    <div style={{ minWidth: 0 }}>
                                       <strong style={{ display: "block" }}>{u.full_name || "—"}</strong>
-                                      <span style={{ fontSize: 12, color: "var(--muted)" }}>{u.email}</span>
+                                      <span style={{ display: "block", fontSize: 12, color: "var(--muted)" }}>{u.email}</span>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4, alignItems: "center" }}>
+                                        <span style={{ fontSize: 11, color: u.contact?.whatsapp_destination ? "var(--ink)" : "var(--muted)", display: "inline-flex", alignItems: "center", gap: 3 }}>
+                                          <Phone size={10} />
+                                          {u.contact?.whatsapp_destination || "No WhatsApp"}
+                                        </span>
+                                        {(u.feedback_summary?.count ?? 0) > 0 && (
+                                          <span
+                                            className="adm-pill adm-pill-warn"
+                                            style={{ fontSize: 10, padding: "1px 6px", display: "inline-flex", alignItems: "center", gap: 3 }}
+                                          >
+                                            <Star size={10} fill="currentColor" />
+                                            {u.feedback_summary?.latest_rating ?? "—"}/5 Feedback
+                                          </span>
+                                        )}
+                                      </div>
                                     </div>
                                   </div>
                                 </td>
@@ -2570,22 +2802,42 @@ export function AdminConsoleClient({
                                   </div>
                                 </td>
                                 <td style={{ fontSize: 12, color: "var(--muted)" }}>
-                                  <div>{format_relative_time(u.last_login_at)}</div>
-                                  {u.subscription?.expires_at && (
+                                  <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 2 }}>
+                                    <span>{format_relative_time(u.last_login_at)}</span>
+                                    {sessionCount > 0 && (
+                                      <span className="adm-pill adm-pill-muted" style={{ fontSize: 10, padding: "1px 6px" }}>
+                                        Session #{sessionCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {u.subscription?.starts_at && (
                                     <div style={{ fontSize: 11 }}>
-                                      Trial ends {format_relative_time(u.subscription.expires_at)}
+                                      Started {new Date(u.subscription.starts_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                                    </div>
+                                  )}
+                                  {u.subscription?.expires_at && (
+                                    <div style={{ fontSize: 11, color: trialEnded ? "#b83b31" : "var(--muted)" }}>
+                                      {trialEnded ? "Ended" : "Ends"} {format_relative_time(u.subscription.expires_at)}
                                     </div>
                                   )}
                                 </td>
-                                <td>
+                                <td onClick={(e) => e.stopPropagation()}>
                                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                    <button
+                                      type="button"
+                                      className="adm-btn-secondary"
+                                      onClick={() => void openUserDossier(u.user_id)}
+                                      style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                                    >
+                                      <Eye size={12} /> Profile
+                                    </button>
                                     <button
                                       type="button"
                                       className="adm-btn-secondary"
                                       onClick={() =>
                                         askConfirm(
                                           "Grant +50 AI Credits?",
-                                          `Add 50 bonus Smart Summary credits to ${u.email}?`,
+                                          `Add 50 bonus Smart Summary credits to ${u.email}'s current trial session?`,
                                           async () => {
                                             const r = await fetch("/api/admin/users", {
                                               method: "PATCH",
@@ -2607,23 +2859,25 @@ export function AdminConsoleClient({
                                       className="adm-btn-secondary"
                                       onClick={() =>
                                         askConfirm(
-                                          "Grant +7 more days of free trial?",
-                                          `Extend the free trial for ${u.email} by 7 days and send them a celebratory WhatsApp appreciation notice?`,
+                                          "Start a brand-new 7-day free trial session?",
+                                          `Archive ${u.email}'s previous trial utilization record (never overwritten) and start a fresh 7-day trial session with reset quotas, then notify them on WhatsApp?`,
                                           async () => {
                                             const r = await fetch("/api/admin/users", {
                                               method: "PATCH",
                                               headers: { "Content-Type": "application/json" },
-                                              body: JSON.stringify({ user_id: u.user_id, extend_days: 7 }),
+                                              body: JSON.stringify({ user_id: u.user_id, extend_days: 7, start_new_trial: true }),
                                             });
                                             showNotice(
-                                              r.ok ? `Granted +7 trial days to ${u.email} and notified them on WhatsApp.` : "Failed to extend trial.",
+                                              r.ok
+                                                ? `Archived previous trial and started a new 7-day trial session for ${u.email}.`
+                                                : "Failed to start new trial session.",
                                               r.ok ? "success" : "error",
                                             );
                                           },
                                         )
                                       }
                                     >
-                                      +7d Trial
+                                      New 7d Trial
                                     </button>
                                     {u.role !== "super_admin" && (
                                       <button
@@ -2632,7 +2886,7 @@ export function AdminConsoleClient({
                                         onClick={() =>
                                           askConfirm(
                                             "Stop user's free trial?",
-                                            `Immediately end the free trial for ${u.email} and notify them on WhatsApp that their trial has been stopped?`,
+                                            `Immediately end the active free trial for ${u.email} and notify them on WhatsApp that their trial has been stopped?`,
                                             async () => {
                                               const r = await fetch("/api/admin/users", {
                                                 method: "PATCH",
@@ -2680,6 +2934,35 @@ export function AdminConsoleClient({
                                         {u.status === "active" ? "Suspend" : "Activate"}
                                       </button>
                                     )}
+                                    {u.role !== "super_admin" && (
+                                      <button
+                                        type="button"
+                                        className="adm-btn-danger"
+                                        onClick={() =>
+                                          askConfirm(
+                                            "Remove account from active list?",
+                                            `Move ${u.email} into the Deleted Accounts list below? No database records, emails, or trial history will be deleted, and you can restore the account anytime.`,
+                                            async () => {
+                                              const r = await fetch("/api/admin/users", {
+                                                method: "PATCH",
+                                                headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ user_id: u.user_id, list_action: "archive" }),
+                                              });
+                                              showNotice(
+                                                r.ok
+                                                  ? `Moved ${u.email} to Deleted Accounts (all DB records preserved).`
+                                                  : "Failed to remove account from list.",
+                                                r.ok ? "success" : "error",
+                                              );
+                                            },
+                                            true,
+                                          )
+                                        }
+                                        style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                                      >
+                                        <Trash2 size={12} /> Remove
+                                      </button>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -2688,13 +2971,120 @@ export function AdminConsoleClient({
                           {filteredUsers.length === 0 && (
                             <tr>
                               <td colSpan={7} style={{ textAlign: "center", padding: 28, color: "var(--muted)" }}>
-                                No users match your filter.
+                                No active users match your filter.
                               </td>
                             </tr>
                           )}
                         </tbody>
                       </table>
                     </div>
+                  </div>
+
+                  {/* Collected Deleted / Removed Accounts List (Soft-Removed from UI, 100% Preserved in DB) */}
+                  <div className="adm-card" style={{ marginTop: 18 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 13.5, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                          <Trash2 size={15} style={{ color: "#b83b31" }} />
+                          Deleted Accounts ({deletedUsers.length})
+                        </strong>
+                        <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--muted)" }}>
+                          Accounts removed from the active list above are collected here. Their database records, trial sessions, and feedback remain safely preserved.
+                        </p>
+                      </div>
+                    </div>
+
+                    {deletedUsers.length === 0 ? (
+                      <div style={{ padding: "20px 16px", borderRadius: 10, background: "var(--surface-muted)", fontSize: 12.5, color: "var(--muted)", textAlign: "center" }}>
+                        No removed accounts — accounts you remove from the active directory will appear here and can be restored anytime.
+                      </div>
+                    ) : (
+                      <div className="adm-table-wrap">
+                        <table className="adm-table">
+                          <thead>
+                            <tr>
+                              <th>Removed Account</th>
+                              <th>Removed At / By</th>
+                              <th>Trial Sessions</th>
+                              <th>Usage Snapshot</th>
+                              <th>Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {deletedUsers.map((u) => (
+                              <tr
+                                key={u.user_id}
+                                onClick={() => void openUserDossier(u.user_id)}
+                                style={{ cursor: "pointer", opacity: 0.92 }}
+                              >
+                                <td>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                    <span className="adm-user-avatar" style={{ width: 30, height: 30, opacity: 0.75 }}>
+                                      {get_initials(u.full_name, u.email)}
+                                    </span>
+                                    <div>
+                                      <strong style={{ display: "block" }}>{u.full_name || "—"}</strong>
+                                      <span style={{ fontSize: 12, color: "var(--muted)" }}>{u.email}</span>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td style={{ fontSize: 12, color: "var(--muted)" }}>
+                                  <div>{format_exact_datetime(u.list_deleted_at)}</div>
+                                  {u.list_deleted_by && (
+                                    <div style={{ fontSize: 11 }}>by {u.list_deleted_by}</div>
+                                  )}
+                                </td>
+                                <td style={{ fontSize: 12 }}>
+                                  <span className="adm-pill adm-pill-muted">
+                                    {u.trial_session_count || 1} session{(u.trial_session_count || 1) === 1 ? "" : "s"}
+                                  </span>
+                                </td>
+                                <td style={{ fontSize: 12, color: "var(--muted)" }}>
+                                  {u.subscription?.ai_credits_used ?? 0} / {u.subscription?.ai_credits_allocated ?? 0} AI ·{" "}
+                                  {u.subscription?.whatsapp_alerts_used ?? 0} / {u.subscription?.whatsapp_alerts_allocated ?? 0} WA
+                                </td>
+                                <td onClick={(e) => e.stopPropagation()}>
+                                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                    <button
+                                      type="button"
+                                      className="adm-btn-secondary"
+                                      onClick={() => void openUserDossier(u.user_id)}
+                                      style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                                    >
+                                      <Eye size={12} /> Inspect
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="adm-btn-primary"
+                                      onClick={() =>
+                                        askConfirm(
+                                          "Restore account to active list?",
+                                          `Restore ${u.email} back into the Active Directory and reactivate their account status?`,
+                                          async () => {
+                                            const r = await fetch("/api/admin/users", {
+                                              method: "PATCH",
+                                              headers: { "Content-Type": "application/json" },
+                                              body: JSON.stringify({ user_id: u.user_id, list_action: "restore" }),
+                                            });
+                                            showNotice(
+                                              r.ok ? `Restored ${u.email} to Active Directory.` : "Failed to restore account.",
+                                              r.ok ? "success" : "error",
+                                            );
+                                          },
+                                        )
+                                      }
+                                      style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                                    >
+                                      <ArchiveRestore size={12} /> Restore
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 </>
               )}
@@ -4631,6 +5021,594 @@ export function AdminConsoleClient({
           )}
         </main>
       </div>
+
+      {/* 360° Clickable Client & Contact Dossier Slide-Over Drawer */}
+      {selectedUserId && (() => {
+        const d = userDossier;
+        const userCostRow = overview?.expenses?.per_user_costs?.find((c) => c.user_id === selectedUserId);
+        const waDigits = d?.contact_and_preferences?.whatsapp_destination?.replace(/\D/g, "") || "";
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="User profile and trial dossier"
+            onClick={() => {
+              setSelectedUserId(null);
+              setUserDossier(null);
+            }}
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 90,
+              background: "rgba(14, 20, 16, 0.58)",
+              display: "flex",
+              justifyContent: "flex-end",
+            }}
+          >
+            <aside
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: "min(760px, 100vw)",
+                height: "100vh",
+                overflowY: "auto",
+                background: "var(--surface)",
+                borderLeft: "1px solid var(--line)",
+                padding: "24px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 20,
+                boxShadow: "-12px 0 40px rgba(0, 0, 0, 0.22)",
+              }}
+            >
+              {/* Drawer Header */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, paddingBottom: 14, borderBottom: "1px solid var(--line)" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                  <span className="adm-user-avatar" style={{ width: 44, height: 44, fontSize: 15, flexShrink: 0 }}>
+                    {d ? get_initials(d.profile.full_name, d.profile.email) : "US"}
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <h2 style={{ margin: 0, fontSize: 18, fontWeight: 750, color: "var(--ink)" }}>
+                      {d?.profile.full_name || d?.profile.email || "Loading User Profile…"}
+                    </h2>
+                    <div style={{ fontSize: 12.5, color: "var(--muted)", marginTop: 2 }}>
+                      {d?.profile.email}
+                      {d?.profile.user_id ? ` · ID: ${d.profile.user_id.slice(0, 8)}…` : ""}
+                    </div>
+                    {d && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 7 }}>
+                        <span className={`adm-pill ${d.profile.role === "super_admin" ? "adm-pill-lime" : d.profile.role === "admin" ? "adm-pill-ok" : "adm-pill-muted"}`}>
+                          {d.profile.role}
+                        </span>
+                        <span className={`adm-pill ${d.profile.status === "active" ? "adm-pill-ok" : "adm-pill-err"}`}>
+                          {d.profile.status}
+                        </span>
+                        {d.is_list_deleted && (
+                          <span className="adm-pill adm-pill-err">
+                            In Deleted Accounts List
+                          </span>
+                        )}
+                        <span className={`adm-pill ${d.contact_and_preferences.window_status === "OPEN" ? "adm-pill-ok" : "adm-pill-muted"}`}>
+                          WhatsApp Session: {d.contact_and_preferences.window_status}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedUserId(null);
+                    setUserDossier(null);
+                  }}
+                  aria-label="Close user dossier"
+                  style={{ border: "1px solid var(--line)", background: "var(--surface-muted)", color: "var(--ink)", borderRadius: 8, width: 32, height: 32, display: "grid", placeItems: "center", cursor: "pointer", flexShrink: 0 }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {dossierLoading && !d && (
+                <div style={{ padding: 40, textAlign: "center", color: "var(--muted)", fontSize: 13.5 }}>
+                  Loading full client dossier, trial history &amp; feedback…
+                </div>
+              )}
+
+              {dossierError && (
+                <div style={{ padding: 14, borderRadius: 10, background: "rgba(194, 84, 74, 0.12)", color: "#b83b31", fontSize: 13 }}>
+                  {dossierError}
+                </div>
+              )}
+
+              {d && (
+                <>
+                  {/* Contact Strip & Quick Moderation Actions */}
+                  <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "14px 16px", borderRadius: 12, background: "var(--surface-muted)", border: "1px solid var(--line)" }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 650, color: "var(--ink)" }}>
+                        <Phone size={13} />
+                        {d.contact_and_preferences.whatsapp_destination ? (
+                          <>
+                            <span>{d.contact_and_preferences.whatsapp_destination}</span>
+                            {waDigits && (
+                              <a
+                                href={`https://wa.me/${waDigits}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{ fontSize: 11, color: "var(--info)", display: "inline-flex", alignItems: "center", gap: 3, textDecoration: "none" }}
+                              >
+                                Chat <ExternalLink size={10} />
+                              </a>
+                            )}
+                          </>
+                        ) : (
+                          <span style={{ color: "var(--muted)", fontWeight: 500 }}>No WhatsApp number linked yet</span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                        Last sign-in: {format_exact_datetime(d.timeline.last_sign_in_at)}
+                      </span>
+                    </div>
+
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="adm-btn-secondary"
+                        onClick={() =>
+                          askConfirm(
+                            "Grant +50 AI Credits?",
+                            `Add 50 bonus Smart Summary credits to ${d.profile.email}?`,
+                            async () => {
+                              const r = await fetch("/api/admin/users", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ user_id: d.profile.user_id, bonus_ai_credits: 50 }),
+                              });
+                              showNotice(r.ok ? "Granted +50 AI credits." : "Failed to update credits.", r.ok ? "success" : "error");
+                            },
+                          )
+                        }
+                      >
+                        +50 AI
+                      </button>
+                      <button
+                        type="button"
+                        className="adm-btn-primary"
+                        onClick={() =>
+                          askConfirm(
+                            "Start brand-new 7-day trial session?",
+                            `Preserve ${d.profile.email}'s previous trial utilization record and launch a brand-new 7-day free trial session with fresh quotas?`,
+                            async () => {
+                              const r = await fetch("/api/admin/users", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ user_id: d.profile.user_id, extend_days: 7, start_new_trial: true }),
+                              });
+                              showNotice(r.ok ? "Started a new 7-day trial session (old session preserved)." : "Failed to start trial.", r.ok ? "success" : "error");
+                            },
+                          )
+                        }
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                      >
+                        <RotateCcw size={12} /> New 7d Trial
+                      </button>
+                      <button
+                        type="button"
+                        className="adm-btn-secondary"
+                        onClick={() => {
+                          setBroadcastForm((prev) => ({
+                            ...prev,
+                            audience: "single_user",
+                            target_user_id: d.profile.user_id,
+                          }));
+                          setSelectedUserId(null);
+                          setTab("notices");
+                        }}
+                      >
+                        Message User
+                      </button>
+                      <button
+                        type="button"
+                        className="adm-btn-secondary"
+                        onClick={() => {
+                          setSelectedClientId(d.profile.user_id);
+                          setSelectedUserId(null);
+                          setTab("error_logs");
+                        }}
+                      >
+                        Error Logs
+                      </button>
+                      {d.profile.role !== "super_admin" && (
+                        <>
+                          <button
+                            type="button"
+                            className="adm-btn-danger"
+                            onClick={() =>
+                              askConfirm(
+                                "Stop user's free trial?",
+                                `Immediately end the active free trial for ${d.profile.email}?`,
+                                async () => {
+                                  const r = await fetch("/api/admin/users", {
+                                    method: "PATCH",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ user_id: d.profile.user_id, stop_trial: true }),
+                                  });
+                                  showNotice(r.ok ? "Stopped user's free trial." : "Failed to stop trial.", r.ok ? "success" : "error");
+                                },
+                                true,
+                              )
+                            }
+                          >
+                            Stop Trial
+                          </button>
+                          <button
+                            type="button"
+                            className={d.is_list_deleted ? "adm-btn-primary" : "adm-btn-danger"}
+                            onClick={() =>
+                              askConfirm(
+                                d.is_list_deleted ? "Restore account to active list?" : "Remove account from active list?",
+                                d.is_list_deleted
+                                  ? `Restore ${d.profile.email} back into the Active Directory?`
+                                  : `Move ${d.profile.email} to Deleted Accounts (all DB records preserved)?`,
+                                async () => {
+                                  const r = await fetch("/api/admin/users", {
+                                    method: "PATCH",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({
+                                      user_id: d.profile.user_id,
+                                      list_action: d.is_list_deleted ? "restore" : "archive",
+                                    }),
+                                  });
+                                  showNotice(
+                                    r.ok
+                                      ? d.is_list_deleted
+                                        ? "Account restored to Active Directory."
+                                        : "Moved account to Deleted Accounts list."
+                                      : "Action failed.",
+                                    r.ok ? "success" : "error",
+                                  );
+                                },
+                                !d.is_list_deleted,
+                              )
+                            }
+                          >
+                            {d.is_list_deleted ? "Restore" : "Remove"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Onboarding & 7-Day Trial Timeline (4 cards) */}
+                  <section>
+                    <h3 style={{ margin: "0 0 10px", fontSize: 13.5, fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <Calendar size={14} /> Onboarding &amp; Trial Timeline
+                    </h3>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
+                      <div style={{ padding: "12px 13px", borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface-muted)" }}>
+                        <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>Signed Up</span>
+                        <strong style={{ fontSize: 12.5, color: "var(--ink)", display: "block", marginTop: 3 }}>
+                          {format_exact_datetime(d.timeline.account_created_at)}
+                        </strong>
+                        <span style={{ fontSize: 11, color: d.timeline.email_verified_at ? "var(--success)" : "var(--muted)" }}>
+                          {d.timeline.email_verified_at ? "Email verified" : "Verification pending"}
+                        </span>
+                      </div>
+                      <div style={{ padding: "12px 13px", borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface-muted)" }}>
+                        <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>First Mailbox Connected</span>
+                        <strong style={{ fontSize: 12.5, color: "var(--ink)", display: "block", marginTop: 3 }}>
+                          {d.timeline.first_mailbox_connected_at
+                            ? format_exact_datetime(d.timeline.first_mailbox_connected_at)
+                            : "Not connected yet"}
+                        </strong>
+                      </div>
+                      <div style={{ padding: "12px 13px", borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface-muted)" }}>
+                        <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>Current Trial Started</span>
+                        <strong style={{ fontSize: 12.5, color: "var(--ink)", display: "block", marginTop: 3 }}>
+                          {format_exact_datetime(d.timeline.trial_started_at)}
+                        </strong>
+                      </div>
+                      <div style={{ padding: "12px 13px", borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface-muted)" }}>
+                        <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>
+                          {d.timeline.is_trial_ended ? "Trial Ended" : "Trial Ends"}
+                        </span>
+                        <strong style={{ fontSize: 12.5, color: d.timeline.is_trial_ended ? "#b83b31" : "var(--ink)", display: "block", marginTop: 3 }}>
+                          {format_exact_datetime(d.timeline.trial_ends_at)}
+                        </strong>
+                        <span style={{ fontSize: 11, color: d.timeline.is_trial_ended ? "#b83b31" : "var(--success)" }}>
+                          {d.timeline.is_trial_ended ? "Ended" : format_relative_time(d.timeline.trial_ends_at)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Delivery & Real Variable Cost Incurred Strip */}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginTop: 10 }}>
+                      <div style={{ padding: "11px 13px", borderRadius: 10, border: "1px solid var(--line)" }}>
+                        <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>Emails Tracked</span>
+                        <strong style={{ fontSize: 15, color: "var(--ink)" }}>
+                          {format_number(d.delivery_breakdown.total_emails_tracked)}
+                        </strong>
+                      </div>
+                      <div style={{ padding: "11px 13px", borderRadius: 10, border: "1px solid var(--line)" }}>
+                        <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>WhatsApp Outbox</span>
+                        <strong style={{ fontSize: 12.5, color: "var(--ink)" }}>
+                          {d.delivery_breakdown.delivered} sent · {d.delivery_breakdown.pending} queued · {d.delivery_breakdown.failed} failed
+                        </strong>
+                      </div>
+                      <div style={{ padding: "11px 13px", borderRadius: 10, border: "1px solid var(--line)" }}>
+                        <span style={{ fontSize: 11, color: "var(--muted)", display: "block" }}>Variable Cost Incurred</span>
+                        <strong style={{ fontSize: 14, color: "var(--ink)" }}>
+                          ₹{userCostRow ? userCostRow.total_cost_inr.toFixed(2) : "0.00"}
+                        </strong>
+                        {userCostRow && (
+                          <span style={{ display: "block", fontSize: 10.5, color: "var(--muted)" }}>
+                            AI ₹{userCostRow.ai_cost_inr.toFixed(2)} · WA ₹{userCostRow.whatsapp_cost_inr.toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Multi-Session 7-Day Trial History (Older & Newer Sessions Never Overwritten) */}
+                  <section>
+                    <h3 style={{ margin: "0 0 10px", fontSize: 13.5, fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <Clock size={14} /> 7-Day Free Trial Sessions ({d.trial_sessions.length})
+                    </h3>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      {d.trial_sessions.map((ts) => {
+                        const aiPct = ts.ai_credits_allocated > 0 ? Math.min(100, Math.round((ts.ai_credits_used / ts.ai_credits_allocated) * 100)) : 0;
+                        const waPct = ts.whatsapp_alerts_allocated > 0 ? Math.min(100, Math.round((ts.whatsapp_alerts_used / ts.whatsapp_alerts_allocated) * 100)) : 0;
+                        return (
+                          <div
+                            key={`${ts.session_number}-${ts.starts_at}`}
+                            style={{
+                              padding: "13px 15px",
+                              borderRadius: 12,
+                              border: ts.is_current ? "1.5px solid var(--brand-plum)" : "1px solid var(--line)",
+                              background: ts.is_current ? "var(--surface)" : "var(--surface-muted)",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 9,
+                            }}
+                          >
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                                <strong style={{ fontSize: 13.5, color: "var(--ink)" }}>
+                                  Trial Session #{ts.session_number}
+                                </strong>
+                                <span
+                                  className={`adm-pill ${
+                                    ts.is_current && ts.status === "active"
+                                      ? "adm-pill-ok"
+                                      : ts.status === "archived"
+                                        ? "adm-pill-muted"
+                                        : "adm-pill-err"
+                                  }`}
+                                  style={{ fontSize: 10.5 }}
+                                >
+                                  {ts.is_current ? (ts.status === "active" ? "Current Active" : "Current Ended") : "Archived Record"}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                                {format_exact_datetime(ts.starts_at)} → {format_exact_datetime(ts.ends_at)}
+                              </span>
+                            </div>
+
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10 }}>
+                              <div>
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5 }}>
+                                  <span style={{ color: "var(--muted)" }}>AI Summaries Used</span>
+                                  <strong>{ts.ai_credits_used} / {ts.ai_credits_allocated}</strong>
+                                </div>
+                                <div className="adm-bar-track"><div className="adm-bar-fill" style={{ width: `${aiPct}%` }} /></div>
+                              </div>
+                              <div>
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5 }}>
+                                  <span style={{ color: "var(--muted)" }}>WhatsApp Alerts Used</span>
+                                  <strong>{ts.whatsapp_alerts_used} / {ts.whatsapp_alerts_allocated}</strong>
+                                </div>
+                                <div className="adm-bar-track"><div className="adm-bar-fill" style={{ width: `${waPct}%`, background: "var(--info)" }} /></div>
+                              </div>
+                              <div style={{ fontSize: 11.5, color: "var(--muted)", display: "flex", alignItems: "center" }}>
+                                Emails in window: <strong style={{ color: "var(--ink)", marginLeft: 4 }}>{ts.emails_synced_in_window}</strong>
+                              </div>
+                            </div>
+
+                            {ts.archived_at && (
+                              <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                                Archived {format_exact_datetime(ts.archived_at)}{ts.archived_by ? ` by ${ts.archived_by}` : ""}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {d.trial_sessions.length === 0 && (
+                        <div style={{ fontSize: 12.5, color: "var(--muted)" }}>No trial sessions recorded yet.</div>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* Connected Mailboxes */}
+                  <section>
+                    <h3 style={{ margin: "0 0 10px", fontSize: 13.5, fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <Mail size={14} /> Connected Mailboxes ({d.mailboxes.length})
+                    </h3>
+                    {d.mailboxes.length === 0 ? (
+                      <div style={{ padding: 14, borderRadius: 10, background: "var(--surface-muted)", fontSize: 12.5, color: "var(--muted)" }}>
+                        This user has not connected any mailbox yet.
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        {d.mailboxes.map((mb) => (
+                          <div key={mb.id} style={{ padding: "12px 14px", borderRadius: 10, border: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+                            <div>
+                              <strong style={{ fontSize: 13, color: "var(--ink)" }}>{mb.email_address}</strong>
+                              <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>
+                                Connected {format_exact_datetime(mb.connected_at)} · Last sync {format_relative_time(mb.last_successful_sync_at)}
+                              </div>
+                              {mb.last_error_code && (
+                                <div style={{ fontSize: 11, color: "#b83b31", marginTop: 2 }}>Error: {mb.last_error_code}</div>
+                              )}
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span className="adm-pill adm-pill-muted">{mb.provider_label}</span>
+                              <span className={`adm-pill ${mb.connection_status === "connected" ? "adm-pill-ok" : "adm-pill-err"}`}>
+                                {mb.connection_status}
+                              </span>
+                              <span style={{ fontSize: 11.5, fontWeight: 650, color: "var(--ink)" }}>{mb.email_count} emails</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Landing-Page Feedback & Feature Requests */}
+                  <section>
+                    <h3 style={{ margin: "0 0 10px", fontSize: 13.5, fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <Star size={14} /> Submitted Feedback ({d.feedback.length})
+                    </h3>
+                    {d.feedback.length === 0 ? (
+                      <div style={{ padding: 14, borderRadius: 10, background: "var(--surface-muted)", fontSize: 12.5, color: "var(--muted)" }}>
+                        No feedback submitted with this user&apos;s email or connected mailboxes yet.
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+                        {d.feedback.map((fb) => (
+                          <div key={fb.id} style={{ padding: "12px 14px", borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface-muted)", display: "flex", flexDirection: "column", gap: 6 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                              <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                {[1, 2, 3, 4, 5].map((n) => (
+                                  <Star key={n} size={13} color={n <= fb.rating ? "#eab308" : "#94a3b8"} fill={n <= fb.rating ? "#eab308" : "none"} />
+                                ))}
+                                <span className={`adm-pill ${fb.sentiment === "good" ? "adm-pill-ok" : fb.sentiment === "bad" ? "adm-pill-err" : "adm-pill-muted"}`} style={{ marginLeft: 4, textTransform: "capitalize" }}>
+                                  {fb.sentiment}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                                {format_exact_datetime(fb.submitted_at)}
+                              </span>
+                            </div>
+                            {fb.tags.length > 0 && (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                                {fb.tags.map((t) => (
+                                  <span key={t} className="adm-pill adm-pill-muted" style={{ fontSize: 10.5 }}>{t}</span>
+                                ))}
+                              </div>
+                            )}
+                            {fb.message && (
+                              <p style={{ margin: 0, fontSize: 12.5, color: "var(--ink)", whiteSpace: "pre-wrap", lineHeight: 1.45 }}>
+                                {fb.message}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {d.contact_and_preferences.mini_app_interests.length > 0 && (
+                      <div style={{ marginTop: 10, fontSize: 12, color: "var(--muted)" }}>
+                        Mini-App Votes:{" "}
+                        {d.contact_and_preferences.mini_app_interests.map((id) => (
+                          <span key={id} className="adm-pill adm-pill-lime" style={{ marginLeft: 5, fontSize: 10.5 }}>{id}</span>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Automation Preferences */}
+                  <section>
+                    <h3 style={{ margin: "0 0 10px", fontSize: 13.5, fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <Sliders size={14} /> Active Preferences &amp; Rules
+                    </h3>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      <span className={`adm-pill ${d.contact_and_preferences.pipeline.receive_emails ? "adm-pill-ok" : "adm-pill-err"}`}>
+                        Email Sync: {d.contact_and_preferences.pipeline.receive_emails ? "ON" : "OFF"}
+                      </span>
+                      <span className={`adm-pill ${d.contact_and_preferences.pipeline.use_ai ? "adm-pill-ok" : "adm-pill-err"}`}>
+                        Summaries: {d.contact_and_preferences.pipeline.use_ai ? "ON" : "OFF"}
+                      </span>
+                      <span className={`adm-pill ${d.contact_and_preferences.pipeline.send_whatsapp ? "adm-pill-ok" : "adm-pill-err"}`}>
+                        WhatsApp Alerts: {d.contact_and_preferences.pipeline.send_whatsapp ? "ON" : "OFF"}
+                      </span>
+                      <span className="adm-pill adm-pill-muted">
+                        Action Items: {d.contact_and_preferences.include_action_items ? "ON" : "OFF"}
+                      </span>
+                      <span className="adm-pill adm-pill-muted">
+                        Style: {d.contact_and_preferences.summary_style}
+                      </span>
+                      <span className="adm-pill adm-pill-muted">
+                        Digest: {d.contact_and_preferences.digest_schedule} ({d.contact_and_preferences.digest_default_period})
+                      </span>
+                      <span className="adm-pill adm-pill-muted">
+                        Quiet Hours: {d.contact_and_preferences.quiet_hours.enabled ? `${d.contact_and_preferences.quiet_hours.start}–${d.contact_and_preferences.quiet_hours.end}` : "Off"}
+                      </span>
+                    </div>
+                  </section>
+
+                  {/* Credit Ledger */}
+                  <section>
+                    <h3 style={{ margin: "0 0 8px", fontSize: 13.5, fontWeight: 700, color: "var(--ink)" }}>
+                      Recent Credit Ledger ({d.credit_ledger.length})
+                    </h3>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                      {d.credit_ledger.slice(0, 10).map((row) => (
+                        <div key={row.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, padding: "7px 10px", borderRadius: 8, background: "var(--surface-muted)" }}>
+                          <span style={{ color: "var(--ink)" }}>{row.reason}</span>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+                            <strong style={{ color: row.delta >= 0 ? "var(--success)" : "var(--muted)" }}>
+                              {row.delta >= 0 ? `+${row.delta}` : row.delta}
+                            </strong>
+                            <span style={{ color: "var(--muted)", fontSize: 11 }}>bal {row.balance_after} · {format_relative_time(row.created_at)}</span>
+                          </span>
+                        </div>
+                      ))}
+                      {d.credit_ledger.length === 0 && (
+                        <div style={{ fontSize: 12, color: "var(--muted)" }}>No ledger entries yet.</div>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* Recent Errors & Moderation Trail */}
+                  {(d.recent_errors.length > 0 || d.audit_trail.length > 0) && (
+                    <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                      {d.recent_errors.length > 0 && (
+                        <div>
+                          <h3 style={{ margin: "0 0 8px", fontSize: 13.5, fontWeight: 700, color: "#b83b31" }}>
+                            Recent Errors ({d.recent_errors.length})
+                          </h3>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                            {d.recent_errors.slice(0, 5).map((err) => (
+                              <div key={err.id} style={{ fontSize: 11.5, padding: "8px 10px", borderRadius: 8, background: "rgba(194, 84, 74, 0.08)", border: "1px solid rgba(194, 84, 74, 0.22)" }}>
+                                <strong>{err.error_code}</strong> ({err.layer}) · {format_relative_time(err.created_at)}
+                                <div style={{ color: "var(--muted)", marginTop: 2 }}>{err.error_message}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {d.audit_trail.length > 0 && (
+                        <div>
+                          <h3 style={{ margin: "0 0 8px", fontSize: 13.5, fontWeight: 700, color: "var(--ink)" }}>
+                            Admin History ({d.audit_trail.length})
+                          </h3>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                            {d.audit_trail.slice(0, 8).map((ev) => (
+                              <div key={ev.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, padding: "6px 10px", borderRadius: 8, background: "var(--surface-muted)" }}>
+                                <span><strong>{ev.action}</strong> {ev.actor_email ? `· ${ev.actor_email}` : ""}</span>
+                                <span style={{ color: "var(--muted)" }}>{format_relative_time(ev.created_at)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  )}
+                </>
+              )}
+            </aside>
+          </div>
+        );
+      })()}
 
       {/* Mandatory Custom Confirmation Modal */}
       <ConfirmModal

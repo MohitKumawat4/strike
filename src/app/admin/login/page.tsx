@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, KeyRound, Lock, Mail, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/database/supabase/browser";
 
 export default function AdminLoginPage() {
@@ -15,6 +15,7 @@ export default function AdminLoginPage() {
   const [step, setStep] = useState<"credentials" | "otp">("credentials");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [challengeId, setChallengeId] = useState("");
   const [otp, setOtp] = useState("");
   const [loading, setLoading] = useState(false);
@@ -212,7 +213,7 @@ export default function AdminLoginPage() {
               <div style={{ position: "relative" }}>
                 <Lock size={15} style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#66715c" }} />
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   required
                   autoComplete="current-password"
                   value={password}
@@ -220,7 +221,7 @@ export default function AdminLoginPage() {
                   placeholder="Enter password"
                   style={{
                     width: "100%",
-                    padding: "11px 12px 11px 36px",
+                    padding: "11px 38px 11px 36px",
                     borderRadius: 10,
                     border: "1px solid #d7ded0",
                     background: "#fafbf7",
@@ -228,6 +229,30 @@ export default function AdminLoginPage() {
                     fontSize: "0.9rem",
                   }}
                 />
+                {/* Prevent label from refocusing the input when toggling password visibility */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setShowPassword((v) => !v);
+                  }}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  style={{
+                    position: "absolute",
+                    right: 10,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    border: 0,
+                    background: "transparent",
+                    color: "#66715c",
+                    padding: 4,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                  }}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
               </div>
             </label>
 

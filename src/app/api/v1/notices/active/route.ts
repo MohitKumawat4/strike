@@ -29,13 +29,28 @@ export async function POST(request: Request) {
 
     const db = createSupabaseAdminClient();
     const { email, rating, sentiment, tags, message } = parsed.data;
+    const normalizedEmail = email.toLowerCase();
+
+    // Link feedback to an existing user account when the email matches (and satisfy audit_logs actor_role check)
+    const { data: matchedProfile } = await db
+      .from("user_profiles")
+      .select("user_id, role")
+      .ilike("email", normalizedEmail)
+      .maybeSingle();
+
+    const safeActorRole =
+      matchedProfile?.role === "super_admin" || matchedProfile?.role === "admin" || matchedProfile?.role === "user"
+        ? matchedProfile.role
+        : "user";
 
     // Persist directly into audit_logs so Super Admin / Admin can review all submissions immediately
     const { error } = await db.from("audit_logs").insert({
-      actor_email: email.toLowerCase(),
-      actor_role: "visitor",
+      actor_id: matchedProfile?.user_id || null,
+      actor_email: normalizedEmail,
+      actor_role: safeActorRole,
       action: "LANDING_FEEDBACK_SUBMITTED",
       target_type: "feedback",
+      target_id: matchedProfile?.user_id || null,
       metadata: {
         rating,
         sentiment,

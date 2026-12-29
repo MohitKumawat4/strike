@@ -22,7 +22,8 @@ export interface QuotaCheckResult {
 }
 
 /**
- * Inserts an App Inbox notification once per title (prevents duplicate warning spam).
+ * Inserts an App Inbox notification once per title (optionally scoped to the active
+ * trial session via `since_iso` so a brand-new 7-day trial gets fresh reminders).
  * Returns `true` only when a brand-new notification was created (used to gate one-time WhatsApp alerts).
  */
 async function emit_milestone_notification_once(
@@ -30,15 +31,20 @@ async function emit_milestone_notification_once(
   user_id: string,
   title: string,
   body: string,
+  since_iso?: string,
 ): Promise<boolean> {
   try {
-    const { data: existing } = await db
+    let existingQuery = db
       .from("user_notifications")
       .select("id")
       .eq("user_id", user_id)
-      .eq("title", title)
-      .limit(1)
-      .maybeSingle();
+      .eq("title", title);
+
+    if (since_iso) {
+      existingQuery = existingQuery.gte("created_at", since_iso);
+    }
+
+    const { data: existing } = await existingQuery.limit(1).maybeSingle();
 
     if (existing) return false;
 
@@ -93,13 +99,14 @@ export async function get_user_subscription(
     const usage = calculate_usage_snapshot(subscription);
 
     // Emit one-time plain-English App Inbox + WhatsApp reminders for Day 5 (2 days left),
-    // Day 7 (last day), and Trial Expired.
+    // Day 7 (last day), and Trial Expired (scoped to current trial session starts_at).
     if (usage.is_trial_expired) {
       const created = await emit_milestone_notification_once(
         db,
         user_id,
         "Your 7-Day Free Trial has ended",
         "Your 7-day free trial has ended and automated email summaries are now paused. Your connected mailboxes remain safe.",
+        subscription.starts_at,
       );
       if (created) {
         await send_milestone_whatsapp_notice(
@@ -120,6 +127,7 @@ export async function get_user_subscription(
         user_id,
         "Last day of your 7-Day Free Trial",
         `Today is the final day of your 7-day free trial. You have ${usage.ai_credits_remaining} processed emails remaining.`,
+        subscription.starts_at,
       );
       if (created) {
         await send_milestone_whatsapp_notice(
@@ -138,6 +146,7 @@ export async function get_user_subscription(
         user_id,
         "Only 2 days remaining in your 7-Day Free Trial",
         `You have 2 days and ${usage.ai_credits_remaining} processed emails remaining in your 7-day free trial.`,
+        subscription.starts_at,
       );
       if (created) {
         await send_milestone_whatsapp_notice(
@@ -266,6 +275,7 @@ export async function consume_ai_credit(
         user_id,
         `Free trial email limit reached (${subscription.ai_credits_allocated} / ${subscription.ai_credits_allocated})`,
         `You have utilized 100% of your ${subscription.ai_credits_allocated}-email free trial quota. Your connected inboxes remain safe, and automated summaries & WhatsApp alerts are paused.`,
+        subscription.starts_at,
       );
       if (created) {
         await send_milestone_whatsapp_notice(
@@ -286,6 +296,7 @@ export async function consume_ai_credit(
         user_id,
         `80% of your free trial quota used (${balanceAfter} emails left)`,
         `You have utilized 80% of your free trial quota (${nextUsed} of ${subscription.ai_credits_allocated} emails used). Spam and promotional emails are filtered free and never count toward your limit.`,
+        subscription.starts_at,
       );
       if (created) {
         await send_milestone_whatsapp_notice(

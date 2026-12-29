@@ -13,6 +13,8 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   Filter,
   Flame,
   Layers,
@@ -118,6 +120,7 @@ export function ErrorLogsTab() {
   /* Phase 4: Admin PIN Gate (4002) */
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
   const [pinError, setPinError] = useState("");
 
   /* Phase 3: AI Metrics Telemetry */
@@ -312,26 +315,47 @@ export function ErrorLogsTab() {
               setPin("");
             }
           }}>
-            <input
-              type="password"
-              maxLength={4}
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\\D/g, ""))}
-              placeholder="••••"
-              style={{
-                width: "100%",
-                padding: "16px",
-                fontSize: "24px",
-                letterSpacing: "12px",
-                textAlign: "center",
-                borderRadius: "12px",
-                border: pinError ? "2px solid #ef4444" : "1px solid var(--line)",
-                background: "var(--surface)",
-                marginBottom: "16px",
-                outline: "none"
-              }}
-              autoFocus
-            />
+            <div style={{ position: "relative", marginBottom: "16px" }}>
+              <input
+                type={showPin ? "text" : "password"}
+                maxLength={4}
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\\D/g, ""))}
+                placeholder="••••"
+                style={{
+                  width: "100%",
+                  padding: "16px 44px 16px 16px",
+                  fontSize: "24px",
+                  letterSpacing: "12px",
+                  textAlign: "center",
+                  borderRadius: "12px",
+                  border: pinError ? "2px solid #ef4444" : "1px solid var(--line)",
+                  background: "var(--surface)",
+                  outline: "none"
+                }}
+                autoFocus
+              />
+              <button
+                type="button"
+                onClick={() => setShowPin((v) => !v)}
+                aria-label={showPin ? "Hide PIN" : "Show PIN"}
+                style={{
+                  position: "absolute",
+                  right: 12,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  border: 0,
+                  background: "transparent",
+                  color: "var(--muted)",
+                  padding: 4,
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                }}
+              >
+                {showPin ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
             {pinError && <div style={{ color: "#ef4444", fontSize: "13px", fontWeight: 600, marginBottom: "16px" }}>{pinError}</div>}
             <button
               type="submit"
