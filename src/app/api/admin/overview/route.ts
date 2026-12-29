@@ -5,10 +5,12 @@
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/database/supabase/server";
 import { require_admin_session } from "@/modules/admin/admin-auth.service";
+import { get_unlimited_template_delivery_policy } from "@/modules/whatsapp/whatsapp";
 import {
   calculateTokenCost,
-  USD_TO_INR_EXCHANGE_RATE,
+  getLiveUsdToInrRate,
   WHATSAPP_INDIA_COST_INR_PER_MSG,
+  WHATSAPP_INDIA_MARKETING_INR,
 } from "@/modules/ai/token-metrics";
 
 type ExpenseRange = "today" | "7d" | "30d" | "month" | "year" | "all";
@@ -97,6 +99,8 @@ export async function GET(request: Request) {
     mailboxesRes,
     msgOwnersRes,
     userSettingsRes,
+    fxInfo,
+    unlimitedTemplateDelivery,
   ] = await Promise.all([
     db.from("user_profiles").select("user_id, email, full_name, role, status"),
     db.from("user_subscriptions").select("user_id, plan_code, status, ai_credits_used, ai_credits_allocated, whatsapp_alerts_used, whatsapp_alerts_allocated, expires_at"),
@@ -114,14 +118,17 @@ export async function GET(request: Request) {
     db.from("email_messages").select("id", { count: "exact", head: true }).gte("received_at", since24h),
     db.from("email_messages").select("received_at").gte("received_at", since14d).limit(5000),
     db.from("delivery_outbox").select("id", { count: "exact", head: true }),
-    db.from("delivery_outbox").select("user_id, status, updated_at, accepted_at, delivered_at").order("updated_at", { ascending: false }).limit(3000),
+    db.from("delivery_outbox").select("user_id, status, payload, updated_at, accepted_at, delivered_at").order("updated_at", { ascending: false }).limit(3000),
     db.from("ai_results").select("message_id, category, importance, model, input_tokens, output_tokens, triaged_at").order("triaged_at", { ascending: false }).limit(3000),
     db.from("summaries").select("id", { count: "exact", head: true }),
     db.from("error_logs").select("layer, severity, error_code, occurred_at").order("occurred_at", { ascending: false }).limit(2000),
     db.from("email_accounts").select("id, user_id, provider, email_address, connection_status, last_successful_sync_at, watch_expiration, last_error_code, last_error_at, created_at").order("created_at", { ascending: false }).limit(100),
     db.from("email_messages").select("id, user_id").order("received_at", { ascending: false }).limit(5000),
     db.from("user_settings").select("user_id, notification_preferences").limit(5000),
+    getLiveUsdToInrRate(),
+    get_unlimited_template_delivery_policy(db),
   ]);
+  const liveUsdToInr = fxInfo.rate;
 
   const profiles = profilesRes.data || [];
   const emailByUserId = new Map(profiles.map((p) => [p.user_id, p.email]));
@@ -178,30 +185,45 @@ export async function GET(request: Request) {
   };
 
   // Delivery status breakdown, 14-day trend & WhatsApp real cost
+  // Meta Cloud API India: Free (₹0) inside open 24h customer service window; ₹0.1357 (₹0.115 + 18% GST) per delivered Utility template
   const deliveryStatusCounts = new Map<string, number>();
   let deliveriesSuccess = 0;
   let rangeWhatsappDelivered = 0;
+  let rangeWhatsappPaidTemplates = 0;
+  let rangeWhatsappFreeAlerts = 0;
 
   for (const row of deliveriesRecentRes.data || []) {
     const status = String(row.status || "unknown").toLowerCase();
     deliveryStatusCounts.set(status, (deliveryStatusCounts.get(status) || 0) + 1);
-    const isBillable = status === "delivered" || status === "accepted" || status === "sent";
-    if (isBillable) deliveriesSuccess += 1;
+    const isDelivered = status === "delivered" || status === "accepted" || status === "sent";
+    if (isDelivered) deliveriesSuccess += 1;
+
+    const payloadRec = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Record<string, unknown>;
+    const isPaidTemplate =
+      payloadRec.delivery_mode === "utility_template" || payloadRec.isWindowClosed === true;
+    const msgCostInr = isDelivered && isPaidTemplate ? WHATSAPP_INDIA_COST_INR_PER_MSG : 0;
 
     const ts = row.delivered_at || row.accepted_at || row.updated_at;
     const key = typeof ts === "string" ? ts.slice(0, 10) : "";
     const idx = dayIndex.get(key);
     if (idx !== undefined) {
       dailyActivity[idx].deliveries += 1;
-      if (isBillable) dailyActivity[idx].wa_cost_inr = Number((dailyActivity[idx].wa_cost_inr + WHATSAPP_INDIA_COST_INR_PER_MSG).toFixed(2));
+      if (msgCostInr > 0) {
+        dailyActivity[idx].wa_cost_inr = Number((dailyActivity[idx].wa_cost_inr + msgCostInr).toFixed(3));
+      }
     }
 
-    if (isBillable && inExpenseRange(ts)) {
+    if (isDelivered && inExpenseRange(ts)) {
       rangeWhatsappDelivered += 1;
+      if (isPaidTemplate) {
+        rangeWhatsappPaidTemplates += 1;
+      } else {
+        rangeWhatsappFreeAlerts += 1;
+      }
       if (row.user_id) {
         const uExp = ensureUserExp(row.user_id);
         uExp.whatsapp_delivered += 1;
-        uExp.whatsapp_cost_inr += WHATSAPP_INDIA_COST_INR_PER_MSG;
+        uExp.whatsapp_cost_inr += msgCostInr;
       }
     }
   }
@@ -232,7 +254,7 @@ export async function GET(request: Request) {
     const model = String(row.model || "unknown");
     const inTok = Number(row.input_tokens || 0);
     const outTok = Number(row.output_tokens || 0);
-    const { costUsd, costInr } = calculateTokenCost(inTok, outTok, model);
+    const { costUsd, costInr } = calculateTokenCost(inTok, outTok, model, liveUsdToInr);
 
     categoryCounts.set(cat, (categoryCounts.get(cat) || 0) + 1);
     importanceCounts.set(imp, (importanceCounts.get(imp) || 0) + 1);
@@ -317,13 +339,17 @@ export async function GET(request: Request) {
   ).length;
 
   // Build per-user operating cost & utilization rows
-  const rangeWhatsappCostInr = Number((rangeWhatsappDelivered * WHATSAPP_INDIA_COST_INR_PER_MSG).toFixed(2));
+  const rangeWhatsappCostInr = Number((rangeWhatsappPaidTemplates * WHATSAPP_INDIA_COST_INR_PER_MSG).toFixed(2));
   const totalRangeVariableCostInr = Number((rangeAiCostInr + rangeWhatsappCostInr).toFixed(2));
   const processedCountForUnitCost = Math.max(rangeAiCalls, rangeWhatsappDelivered);
   const costPerEmailInr =
     processedCountForUnitCost > 0
       ? Number((totalRangeVariableCostInr / processedCountForUnitCost).toFixed(3))
       : 0;
+  const avgAiCostPerCallInr =
+    rangeAiCalls > 0 ? Number((rangeAiCostInr / rangeAiCalls).toFixed(3)) : 0.03;
+  const avgWaCostPerAlertInr =
+    rangeWhatsappDelivered > 0 ? Number((rangeWhatsappCostInr / rangeWhatsappDelivered).toFixed(3)) : 0;
 
   const perUserCosts = profiles.map((p) => {
     const sub = subByUserId.get(p.user_id);
@@ -420,15 +446,21 @@ export async function GET(request: Request) {
     },
     expenses: {
       range: expenseRange,
-      usd_to_inr: USD_TO_INR_EXCHANGE_RATE,
-      whatsapp_rate_inr: WHATSAPP_INDIA_COST_INR_PER_MSG,
+      usd_to_inr: liveUsdToInr,
+      usd_to_inr_source: fxInfo.source,
+      whatsapp_rate_inr: Number(WHATSAPP_INDIA_COST_INR_PER_MSG.toFixed(3)),
+      whatsapp_marketing_rate_inr: Number(WHATSAPP_INDIA_MARKETING_INR.toFixed(3)),
       ai_calls: rangeAiCalls,
       input_tokens: rangeInputTokens,
       output_tokens: rangeOutputTokens,
       ai_cost_usd: Number(rangeAiCostUsd.toFixed(4)),
       ai_cost_inr: Number(rangeAiCostInr.toFixed(2)),
+      ai_cost_per_call_inr: avgAiCostPerCallInr,
       whatsapp_delivered: rangeWhatsappDelivered,
+      whatsapp_paid_templates: rangeWhatsappPaidTemplates,
+      whatsapp_free_alerts: rangeWhatsappFreeAlerts,
       whatsapp_cost_inr: rangeWhatsappCostInr,
+      wa_cost_per_alert_inr: avgWaCostPerAlertInr,
       total_variable_cost_inr: totalRangeVariableCostInr,
       cost_per_email_inr: costPerEmailInr,
       per_user_costs: perUserCosts,
@@ -466,6 +498,7 @@ export async function GET(request: Request) {
     audit_logs: auditRes.data || [],
     change_logs: changelogsRes.data || [],
     company: companyRes.data || null,
+    unlimited_template_delivery: unlimitedTemplateDelivery,
     resend_configured: Boolean(process.env.RESEND_API_KEY),
     smtp_configured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
     anthropic_configured: Boolean(process.env.BEDROCK_API_KEY || process.env.ANTHROPIC_API_KEY),

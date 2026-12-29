@@ -4,6 +4,8 @@ import { requestMailboxSync, runMailboxSyncPage } from "@/modules/email/ingestio
 import { runProcessingBatch } from "@/modules/processing/pipeline";
 import { runDeliveryOutbox } from "@/modules/whatsapp/outbox";
 
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
     try {
         const db = await createSupabaseServerClient();
@@ -35,8 +37,8 @@ export async function POST(request: Request) {
             try {
                 // Run AI classification/triage batch
                 await runProcessingBatch(admin, 15, 3, user.id);
-                // Send any pending WhatsApp messages
-                await runDeliveryOutbox(admin, user.id);
+                // Send any pending WhatsApp messages (honors 30s sliding batch hold, instant for OTPs)
+                await runDeliveryOutbox(admin, user.id, 15, { waitForDebounce: true });
             } catch (err) {
                 console.error("Manual sync background processing error:", err);
             }

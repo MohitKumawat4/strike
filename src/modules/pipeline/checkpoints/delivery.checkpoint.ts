@@ -18,6 +18,29 @@ import type { ExecutionLayer } from "@/common/logging/layer-logger.types";
 import { afterResume } from "@/common/pipeline-controls";
 import { formatEmailPreview } from "@/modules/email/email-preview";
 
+export const DEBOUNCE_HOLD_MS = 30_000; // 30-second sliding batch hold
+export const MAX_BATCH_HOLD_MS = 120_000; // Hard 2-minute ceiling so busy inboxes never stall
+
+/**
+ * Detects time-critical OTPs, verification codes, and critical emergencies
+ * that must bypass the 30-second hold and deliver immediately.
+ */
+export function is_instant_otp_or_emergency(
+  message: { subject?: string; snippet?: string; body_text?: string },
+  aiImportance?: number,
+): boolean {
+  if ((aiImportance ?? 0) >= 0.95) return true;
+  const hay = `${message.subject || ""} ${message.snippet || ""}`.slice(0, 600);
+  if (
+    /\b(?:otp|one[- ]time password|verification code|security code|login code|sign[- ]in code|passcode|2fa|two[- ]factor|auth(?:entication)? code|fraud alert|unauthorized login)\b/i.test(
+      hay,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export class DeliveryCheckpoint implements IPipelineCheckpoint {
   readonly id = "delivery" as const;
   readonly name = "Outbound Delivery System";
@@ -168,6 +191,58 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
         })
       : undefined;
 
+    // 30-second sliding batch hold (max 2 minutes) across all connected mailboxes of this user.
+    // OTPs and >=0.95 emergencies bypass the hold for instant delivery.
+    const nowMs = Date.now();
+    const bypassHold = is_instant_otp_or_emergency(message, aiImportance);
+    let batchStartedIso = new Date(nowMs).toISOString();
+    let deliverAfterIso = batchStartedIso;
+
+    if (!bypassHold) {
+      const { data: pendingRows } = await db
+        .from("delivery_outbox")
+        .select("id, payload")
+        .eq("user_id", message.user_id)
+        .eq("status", "pending")
+        .limit(20);
+
+      let earliestStartMs = nowMs;
+      const siblingIdsToExtend: string[] = [];
+
+      for (const row of pendingRows || []) {
+        const p = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Record<string, unknown>;
+        if (p.bypass_hold === true) continue;
+        const rowStart = typeof p.batch_started_at === "string" ? Date.parse(p.batch_started_at) : NaN;
+        if (Number.isFinite(rowStart) && rowStart < earliestStartMs) {
+          earliestStartMs = rowStart;
+        }
+        siblingIdsToExtend.push(row.id as string);
+      }
+
+      const cappedDeliverAfterMs = Math.min(nowMs + DEBOUNCE_HOLD_MS, earliestStartMs + MAX_BATCH_HOLD_MS);
+      batchStartedIso = new Date(earliestStartMs).toISOString();
+      deliverAfterIso = new Date(cappedDeliverAfterMs).toISOString();
+
+      // Extend existing pending siblings up to the new sliding deadline (respecting the 2-minute ceiling)
+      if (siblingIdsToExtend.length > 0) {
+        for (const row of pendingRows || []) {
+          if (!siblingIdsToExtend.includes(row.id as string)) continue;
+          const nextSiblingPayload = {
+            ...((row.payload && typeof row.payload === "object" ? row.payload : {}) as Record<string, unknown>),
+            batch_started_at: batchStartedIso,
+            deliver_after: deliverAfterIso,
+          };
+          await db
+            .from("delivery_outbox")
+            .update({ payload: nextSiblingPayload })
+            .eq("id", row.id)
+            .eq("status", "pending");
+        }
+      }
+    }
+
+    const fullBodyLength = (message.body_text || message.snippet || "").length;
+
     return {
       success: true,
       messageStatus: "DELIVERY_PENDING",
@@ -185,10 +260,14 @@ export class DeliveryCheckpoint implements IPipelineCheckpoint {
           rawPreviewText: rawPreview,
           category: aiCategory,
           importance: aiImportance,
-          actionItems: include_action_items ? resolved_items : [],
+          actionItems: resolved_items,
           emailMessageId: message.id,
           userId: message.user_id,
           includeActionItems: include_action_items,
+          fullBodyLength,
+          batch_started_at: batchStartedIso,
+          deliver_after: deliverAfterIso,
+          bypass_hold: bypassHold,
         },
       },
     };

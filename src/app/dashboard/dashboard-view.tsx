@@ -12,7 +12,7 @@ const first = <T,>(value: T | T[] | null | undefined): T | undefined =>
 export default async function DashboardView({
   initialTab,
 }: {
-  initialTab?: "overview" | "messages" | "mini_apps" | "settings" | "accounts" | "account";
+  initialTab?: "overview" | "messages" | "digests" | "mini_apps" | "settings" | "accounts" | "account";
 }) {
   if (!isSupabaseConfigured()) return <DashboardSetup />;
   const db = await createSupabaseServerClient();
@@ -174,6 +174,20 @@ export default async function DashboardView({
         mini_app_interests: Array.isArray(prefs.mini_app_interests)
           ? prefs.mini_app_interests.filter((x): x is string => typeof x === "string")
           : [],
+        digest_schedule: (
+          prefs.digest_schedule === "daily" ||
+          prefs.digest_schedule === "every_2d" ||
+          prefs.digest_schedule === "weekly"
+            ? prefs.digest_schedule
+            : "manual"
+        ) as "manual" | "daily" | "every_2d" | "weekly",
+        digest_default_period: (
+          prefs.digest_default_period === "2d" ||
+          prefs.digest_default_period === "7d" ||
+          prefs.digest_default_period === "important"
+            ? prefs.digest_default_period
+            : "1d"
+        ) as "1d" | "2d" | "7d" | "important",
       }
     : null;
 

@@ -7,11 +7,49 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-// Constants for cost calculation
-export const USD_TO_INR_EXCHANGE_RATE = 87;
+// Fallback USD -> INR exchange rate (verified Dec 2026 mid-market rate; live rate fetched via getLiveUsdToInrRate)
+export const USD_TO_INR_EXCHANGE_RATE = 92.95;
 
-// Default Meta WhatsApp Cloud API India rate (₹0.115 + 18% GST ≈ ₹0.1357 per delivered alert)
-export const WHATSAPP_INDIA_COST_INR_PER_MSG = 0.136;
+// Meta WhatsApp Business Cloud API India Rate Card (official direct Meta rates + 18% GST)
+// - Inside open 24h customer service window (free-form text): ₹0.00 (FREE)
+// - Utility / Authentication Template (outside 24h window): ₹0.115 + 18% GST = ₹0.1357 per delivered template
+// - Marketing Template: ₹0.8631 + 18% GST = ₹1.0185 per delivered template
+export const WHATSAPP_INDIA_FREE_SERVICE_INR = 0;
+export const WHATSAPP_INDIA_UTILITY_BASE_INR = 0.115;
+export const WHATSAPP_INDIA_COST_INR_PER_MSG = 0.1357;
+export const WHATSAPP_INDIA_MARKETING_INR = 1.0185;
+
+// In-memory 6-hour cache for live USD -> INR mid-market rate
+let cachedFxRate: { rate: number; source: "live" | "fallback"; fetchedAt: number } | null = null;
+const FX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Fetches the live USD -> INR mid-market exchange rate (cached 6h in memory),
+ * falling back cleanly to USD_TO_INR_EXCHANGE_RATE if the FX API is unreachable.
+ */
+export async function getLiveUsdToInrRate(): Promise<{ rate: number; source: "live" | "fallback" }> {
+  if (cachedFxRate && Date.now() - cachedFxRate.fetchedAt < FX_CACHE_TTL_MS) {
+    return { rate: cachedFxRate.rate, source: cachedFxRate.source };
+  }
+  try {
+    const res = await fetch("https://open.er-api.com/v6/latest/USD", {
+      signal: AbortSignal.timeout(2500),
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { rates?: { INR?: number } };
+      const inr = Number(json?.rates?.INR);
+      if (Number.isFinite(inr) && inr > 50 && inr < 200) {
+        const rounded = Number(inr.toFixed(2));
+        cachedFxRate = { rate: rounded, source: "live", fetchedAt: Date.now() };
+        return { rate: rounded, source: "live" };
+      }
+    }
+  } catch {
+    // Fallback silently to verified static rate
+  }
+  return { rate: USD_TO_INR_EXCHANGE_RATE, source: "fallback" };
+}
 
 // Gemini Flash fallback pricing (USD per 1M tokens)
 export const PRICING_USD_PER_1M_INPUT_TOKENS = 0.075;
@@ -57,6 +95,7 @@ export function calculateTokenCost(
   inputTokens: number = 0,
   outputTokens: number = 0,
   model?: string | null,
+  usdToInrRate: number = USD_TO_INR_EXCHANGE_RATE,
 ): TokenCost {
   const rates = getModelTokenRates(model);
   const inputCostUsd = (inputTokens / 1_000_000) * rates.input;
@@ -66,7 +105,7 @@ export function calculateTokenCost(
 
   return {
     costUsd: Number(totalCostUsd.toFixed(6)),
-    costInr: Number((totalCostUsd * USD_TO_INR_EXCHANGE_RATE).toFixed(4)),
+    costInr: Number((totalCostUsd * usdToInrRate).toFixed(4)),
   };
 }
 

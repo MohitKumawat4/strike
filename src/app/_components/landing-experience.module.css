@@ -121,7 +121,7 @@
   font-weight: 600;
   color: #435b2a !important;
 }
-.hero { position: relative; max-width: 1440px; margin: auto; display: grid; grid-template-columns: 1fr 1fr; padding: 71px 64px 0; }
+.hero { position: relative; max-width: 1440px; margin: auto; display: grid; grid-template-columns: 1fr 1fr; padding: 28px 64px 0; }
 .heroCopy { position: relative; z-index: 2; padding-bottom: 52px; }
 .heroEyebrow, .eyebrow { display: inline-flex; align-items: center; gap: 9px; font-size: 9px; font-weight: 600; letter-spacing: 1.5px; line-height: 1.5; }
 .signalDot { display: inline-block; width: 6px; height: 6px; background: #7a9b43; border-radius: 50%; flex-shrink: 0; box-shadow: 0 0 0 3px #7a9b4310; }
@@ -141,7 +141,7 @@
 .heroFootnote > a { letter-spacing: 1.25px; font-size: 8px; }
 
 /* The signal engine is an extruded CSS object; each slice occupies real 3D space. */
-.signalScene { height: 624px; position: relative; margin: 12px -20px 0 -35px; perspective: 1100px; isolation: isolate; }
+.signalScene { height: 624px; position: relative; margin: 0 -20px 0 -35px; perspective: 1100px; isolation: isolate; }
 .sceneGrid { position: absolute; inset: 15px -20px 0; opacity: 0.5; background-image: linear-gradient(#a5b39525 1px, transparent 1px), linear-gradient(90deg, #a5b39525 1px, transparent 1px); background-size: 51px 51px; mask-image: radial-gradient(ellipse at 50% 45%, black, transparent 70%); }
 .orbitLine { position: absolute; top: 81px; left: 35px; right: 13px; height: 405px; border: 1px solid #ced5c5; border-radius: 50%; transform: rotate(-32deg) scaleY(0.83); }
 .orbitLine::before, .orbitLine::after { content: ''; position: absolute; width: 7px; height: 7px; background: #a8bc8d; border-radius: 50%; top: 64px; left: 57px; }
@@ -383,7 +383,7 @@
   .navCta { padding: 11px 13px; font-size: 10px; gap: 17px; }
   .menuToggle { display: grid; place-items: center; }
   .brand { font-size: 29px; }
-  .hero { padding: 43px 30px 0; grid-template-columns: 1fr 0.9fr; }
+  .hero { padding: 24px 30px 0; grid-template-columns: 1fr 0.9fr; }
   .hero h1 { font-size: 69px; letter-spacing: -4.5px; }
   .heroSerif { letter-spacing: -4.5px; }
   .headingPeriod { font-size: 65px; }
@@ -449,7 +449,7 @@
   .navInner { padding: 0 20px; }
   .profileName { display: none; }
   .profilePill { padding: 4px 6px 4px 4px; }
-  .hero { padding: 35px 24px 0; display: flex; flex-direction: column; }
+  .hero { padding: 20px 24px 0; display: flex; flex-direction: column; }
   .heroCopy { padding-bottom: 0; }
   .heroEyebrow { font-size: 7px; letter-spacing: 1.05px; }
   .hero h1 { font-size: clamp(68px, 17vw, 94px); line-height: 0.96; letter-spacing: -4.7px; margin: 24px 0; }

@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   Compass,
   ExternalLink,
+  FileText,
   Inbox,
   LayoutDashboard,
   LogOut,
@@ -42,6 +43,7 @@ import { TopNoticeStrip } from "@/app/_components/top-notice-strip";
 /* Single-purpose V2 Client Dashboard tabs (6 focused tabs + Header Updates Drawer) */
 import { HomeStatusTab } from "./tabs/home-status-tab";
 import { EmailsBrowserTab } from "./tabs/emails-browser-tab";
+import { SummaryDigestsTab } from "./tabs/processing-tab";
 import { MiniAppsTab } from "./tabs/templates-tab";
 import { NotificationsTab } from "./tabs/notifications-tab";
 import { AccountsTab } from "./tabs/accounts-tab";
@@ -131,20 +133,23 @@ export type UserSettings = {
     briefing_time: string;
   };
   mini_app_interests?: string[];
+  digest_schedule?: "manual" | "daily" | "every_2d" | "weekly";
+  digest_default_period?: "1d" | "2d" | "7d" | "important";
 };
 
-/* 6 Focused Client Dashboard Tabs (App Inbox lives in the Header Bell Drawer) */
-type TabKey = "overview" | "messages" | "mini_apps" | "settings" | "accounts" | "account";
+/* Classic, Familiar Utility Dashboard Sidebar Tabs */
+type TabKey = "overview" | "messages" | "digests" | "mini_apps" | "settings" | "accounts" | "account";
 
 const WORKSPACE_NAV_ITEMS: { key: TabKey; label: string; icon: typeof Inbox; count?: boolean; pill?: string }[] = [
   { key: "overview", label: "Home", icon: LayoutDashboard },
   { key: "messages", label: "Emails", icon: Inbox, count: true },
+  { key: "digests", label: "Summary Digests", icon: FileText },
   { key: "mini_apps", label: "Mini Apps", icon: Blocks, pill: "Soon" },
 ];
 
 const SETUP_NAV_ITEMS: { key: TabKey; label: string; icon: typeof Inbox; count?: boolean; pill?: string }[] = [
-  { key: "settings", label: "WhatsApp & Rules", icon: Settings2 },
   { key: "accounts", label: "Mailboxes", icon: Mail },
+  { key: "settings", label: "Settings", icon: Settings2 },
   { key: "account", label: "Account & Plan", icon: User },
 ];
 
@@ -217,11 +222,12 @@ const NAVIGATION_TABS_LIST: Array<{
   subtitle: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { key: "overview", title: "Home", subtitle: "7-day free trial status, processed email allowance & quick switches", icon: LayoutDashboard },
-  { key: "messages", title: "Your Emails", subtitle: "Browse, search & filter synced emails from any date", icon: Inbox },
+  { key: "overview", title: "Home", subtitle: "Quick shortcuts, main switches, trial status & latest highlights", icon: LayoutDashboard },
+  { key: "messages", title: "Emails", subtitle: "Browse, search & read emails from any date", icon: Inbox },
+  { key: "digests", title: "Summary Digests", subtitle: "Send 1-day, 2-day, or 7-day WhatsApp email summaries", icon: FileText },
   { key: "mini_apps", title: "Mini Apps", subtitle: "Upcoming Bill Radar, Travel Tracker, OTP Vault & Reply Drafts", icon: Blocks },
-  { key: "settings", title: "WhatsApp & Rules", subtitle: "WhatsApp number, Quiet Hours, Summary style & VIP senders", icon: Settings2 },
-  { key: "accounts", title: "Connected Mailboxes", subtitle: "Add, sync, or disconnect your Gmail accounts", icon: Mail },
+  { key: "accounts", title: "Mailboxes", subtitle: "Connect, sync, or remove your email accounts", icon: Mail },
+  { key: "settings", title: "Settings", subtitle: "WhatsApp number, to-do list switch, quiet hours & important contacts", icon: Settings2 },
   { key: "account", title: "Account & Plan", subtitle: "Profile, 7-day trial, appearance, password & sign out", icon: User },
 ];
 
@@ -734,10 +740,21 @@ export function DashboardShell({
   const [selectedGlobalMessage, setSelectedGlobalMessage] = useState<EmailMessage | null>(null);
 
   const [currentUserSettings, setCurrentUserSettings] = useState<UserSettings | null>(userSettings);
+  const [connectPromptSnoozed, setConnectPromptSnoozed] = useState(false);
 
   useEffect(() => {
     setCurrentUserSettings(userSettings);
   }, [userSettings]);
+
+  // Recurring gentle reminder: if a new user still has 0 connected mailboxes and snoozes the bottom card,
+  // resurface it after 45 seconds until their first mailbox is connected.
+  useEffect(() => {
+    if (accounts.length > 0 || !connectPromptSnoozed) return;
+    const timer = setTimeout(() => {
+      setConnectPromptSnoozed(false);
+    }, 45_000);
+    return () => clearTimeout(timer);
+  }, [accounts.length, connectPromptSnoozed]);
 
   // Global Keyboard Shortcut: ⌘ K or Ctrl K to open search
   useEffect(() => {
@@ -946,6 +963,17 @@ export function DashboardShell({
             onConnectGmail={handleConnectGmail}
           />
         );
+      case "digests":
+        return (
+          <SummaryDigestsTab
+            messages={messages}
+            userSettings={currentUserSettings}
+            onUpdateUserSettings={(updates) =>
+              setCurrentUserSettings((prev) => ({ ...(prev || {}), ...updates }))
+            }
+            onNavigateSettings={() => handleTabSelect("settings")}
+          />
+        );
       case "mini_apps":
         return (
           <MiniAppsTab
@@ -1021,8 +1049,30 @@ export function DashboardShell({
           </button>
         </div>
 
-        {/* Right: Actions */}
+        {/* Right: Permanent Connect Mail CTA + WhatsApp Status + Actions */}
         <div className="header-actions">
+          <button
+            type="button"
+            onClick={handleConnectGmail}
+            title="Connect a new email inbox"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              padding: "5px 11px",
+              borderRadius: 999,
+              border: "1px solid var(--brand-plum)",
+              background: "var(--brand-plum)",
+              color: "var(--brand-plum-text)",
+              fontSize: "0.74rem",
+              fontWeight: 700,
+              whiteSpace: "nowrap",
+              cursor: "pointer",
+            }}
+          >
+            <Plus size={13} />
+            <span>Connect Mail</span>
+          </button>
           <button
             type="button"
             onClick={() => handleTabSelect("settings")}
@@ -1123,7 +1173,7 @@ export function DashboardShell({
             })}
           </nav>
 
-          <p className={styles.navLabel} style={{ marginTop: 22 }}>AUTOMATION &amp; ACCOUNT</p>
+          <p className={styles.navLabel} style={{ marginTop: 22 }}>SETTINGS &amp; ACCOUNT</p>
           <nav aria-label="Automation and account navigation" className="sidebar-nav">
             {SETUP_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -1178,7 +1228,7 @@ export function DashboardShell({
                   return <button key={item.key} type="button" onClick={() => handleTabSelect(item.key)} className={`nav-item ${isActive ? "active" : ""}`} aria-current={isActive ? "page" : undefined}><Icon size={18} /><span>{item.label}</span>{item.count && <span className="nav-count">{receivedCount}</span>}{item.pill && <span className="nav-count">{item.pill}</span>}</button>;
                 })}
               </nav>
-              <p className={styles.navLabel} style={{ marginTop: 18 }}>AUTOMATION &amp; ACCOUNT</p>
+              <p className={styles.navLabel} style={{ marginTop: 18 }}>SETTINGS &amp; ACCOUNT</p>
               <nav className="sidebar-nav" aria-label="Mobile account navigation">
                 {SETUP_NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
@@ -1196,6 +1246,69 @@ export function DashboardShell({
         {/* Main Content Area */}
         <main className="dashboard-main">
           <section className="dashboard-content">
+          {/* Persistent Top Onboarding Prompt until the user connects their first mailbox */}
+          {accounts.length === 0 && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 12,
+                padding: "13px 18px",
+                borderRadius: 12,
+                marginBottom: 16,
+                background: "var(--forest, #1e2821)",
+                color: "#f5f6f0",
+                boxShadow: "0 10px 26px rgba(30, 40, 33, 0.16)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
+                <span
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 9,
+                    background: "#d6f58a",
+                    color: "#1e2821",
+                    display: "grid",
+                    placeItems: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <Mail size={16} />
+                </span>
+                <div>
+                  <strong style={{ display: "block", fontSize: "0.88rem" }}>
+                    Connect your email inbox now to activate your 7-day free trial
+                  </strong>
+                  <span style={{ fontSize: "0.78rem", color: "#c2ccb9" }}>
+                    Link your Gmail in 30 seconds so Strike can summarize important emails and send updates to your WhatsApp.
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleConnectGmail}
+                style={{
+                  padding: "8px 15px",
+                  borderRadius: 9,
+                  border: 0,
+                  background: "#d6f58a",
+                  color: "#1e2821",
+                  fontSize: "0.81rem",
+                  fontWeight: 750,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  cursor: "pointer",
+                }}
+              >
+                <Plus size={15} />
+                <span>Connect Your Mailbox Now</span>
+              </button>
+            </div>
+          )}
           {banner && (
             <div
               className={`dashboard-banner ${banner.type === "error" ? "banner-error" : "banner-success"}`}
@@ -1296,6 +1409,82 @@ export function DashboardShell({
           message={selectedGlobalMessage}
           onClose={() => setSelectedGlobalMessage(null)}
         />
+      )}
+
+      {/* Recurring Bottom-Right Onboarding Popup until the user connects their first mailbox */}
+      {accounts.length === 0 && !connectPromptSnoozed && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: "fixed",
+            right: 20,
+            bottom: 20,
+            zIndex: 60,
+            maxWidth: 350,
+            width: "calc(100vw - 40px)",
+            padding: "16px 18px",
+            borderRadius: 14,
+            background: "var(--surface)",
+            border: "2px solid var(--brand-plum)",
+            boxShadow: "0 18px 42px rgba(0, 0, 0, 0.18)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 8,
+                  background: "var(--priority-surface)",
+                  color: "var(--brand-plum)",
+                  display: "grid",
+                  placeItems: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <Mail size={15} />
+              </span>
+              <strong style={{ fontSize: "0.88rem", color: "var(--ink)" }}>
+                Start your 7-day free trial
+              </strong>
+            </div>
+            <button
+              type="button"
+              aria-label="Remind me in a moment"
+              onClick={() => setConnectPromptSnoozed(true)}
+              style={{ border: 0, background: "transparent", color: "var(--muted)", padding: 2, cursor: "pointer" }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted)", lineHeight: 1.45 }}>
+            Connect your first mailbox now to start receiving short email summaries on WhatsApp.
+          </p>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={handleConnectGmail}
+            style={{
+              width: "100%",
+              padding: "9px 14px",
+              borderRadius: 9,
+              fontSize: "0.82rem",
+              fontWeight: 700,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+            }}
+          >
+            <Plus size={15} />
+            <span>Connect New Mailbox</span>
+          </button>
+        </div>
       )}
 
       {/* Sign Out Confirmation Modal */}

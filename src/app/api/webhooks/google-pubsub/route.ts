@@ -39,8 +39,8 @@ export async function POST(request: Request) {
                     }
                     // Run AI triage and summarization batch for pending messages
                     await runProcessingBatch(db, 15, 2);
-                    // Deliver any pending important alerts to WhatsApp outbox
-                    await runDeliveryOutbox(db);
+                    // Deliver pending important alerts (waits for the 30s sliding batch hold, or 0s for instant OTPs)
+                    await runDeliveryOutbox(db, undefined, 15, { waitForDebounce: true });
                 } catch (err) {
                     console.error("Background webhook processing error:", err);
                 }

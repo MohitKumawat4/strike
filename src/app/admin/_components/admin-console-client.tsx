@@ -259,14 +259,20 @@ type OverviewPayload = {
   expenses?: {
     range: ExpenseRange;
     usd_to_inr: number;
+    usd_to_inr_source?: "live" | "fallback";
     whatsapp_rate_inr: number;
+    whatsapp_marketing_rate_inr?: number;
     ai_calls: number;
     input_tokens: number;
     output_tokens: number;
     ai_cost_usd: number;
     ai_cost_inr: number;
+    ai_cost_per_call_inr?: number;
     whatsapp_delivered: number;
+    whatsapp_paid_templates?: number;
+    whatsapp_free_alerts?: number;
     whatsapp_cost_inr: number;
+    wa_cost_per_alert_inr?: number;
     total_variable_cost_inr: number;
     cost_per_email_inr: number;
     per_user_costs: PerUserCostRow[];
@@ -305,6 +311,7 @@ type OverviewPayload = {
   audit_logs: AuditLogEntry[];
   change_logs: ChangeLogEntry[];
   company: CompanySettings | null;
+  unlimited_template_delivery?: boolean;
   resend_configured: boolean;
   smtp_configured?: boolean;
   anthropic_configured?: boolean;
@@ -400,15 +407,15 @@ export function AdminConsoleClient({
   const [expenseRange, setExpenseRange] = useState<ExpenseRange>("30d");
   const [statusMessage, setStatusMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
-  // Interactive Monthly Plan & Profit Simulator state (Admin What-If Calculator)
+  // Interactive Monthly Plan & Profit Simulator state (calibrated to real Bedrock Claude Haiku 5.5 + Meta 24h free-window model)
   const [profitSim, setProfitSim] = useState({
     monthlyPriceInr: 499,
     emailLimitPerUser: 1500,
     payingUsers: 10,
     avgUtilizationPct: 65,
     fixedInfraInr: 4500,
-    aiCostPerEmailInr: 0.22,
-    waCostPerAlertInr: 0.136,
+    aiCostPerEmailInr: 0.03,
+    waCostPerAlertInr: 0.015,
     gatewayFeePct: 2.36,
   });
 
@@ -458,6 +465,7 @@ export function AdminConsoleClient({
   const [waGenerating, setWaGenerating] = useState(false);
   const [waAiMeta, setWaAiMeta] = useState<{ model: string; inTok?: number | null; outTok?: number | null } | null>(null);
   const [waDraft, setWaDraft] = useState<WhatsAppTemplateDraft>(EMPTY_WA_DRAFT);
+  const [unlimitedTemplatesEnabled, setUnlimitedTemplatesEnabled] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -482,6 +490,7 @@ export function AdminConsoleClient({
         if (ovRes.ok) {
           const ov = (await ovRes.json()) as OverviewPayload;
           setOverview(ov);
+          setUnlimitedTemplatesEnabled(ov.unlimited_template_delivery === true);
           if (ov.company) {
             setCompanyForm({
               company_name: ov.company.company_name,
@@ -2185,8 +2194,10 @@ export function AdminConsoleClient({
                         </div>
                         <div className="adm-kpi-val">₹{(exp?.whatsapp_cost_inr ?? 0).toFixed(2)}</div>
                         <div className="adm-kpi-meta">
-                          <span>{format_number(exp?.whatsapp_delivered)} billable alerts</span>
-                          <span>₹{exp?.whatsapp_rate_inr ?? 0.136}/msg</span>
+                          <span>
+                            {format_number(exp?.whatsapp_paid_templates ?? 0)} paid · {format_number(exp?.whatsapp_free_alerts ?? exp?.whatsapp_delivered ?? 0)} free (24h)
+                          </span>
+                          <span>₹0 (24h) / ₹{exp?.whatsapp_rate_inr ?? 0.136} (Utility)</span>
                         </div>
                       </div>
 
@@ -2200,7 +2211,7 @@ export function AdminConsoleClient({
                         <div className="adm-kpi-val">₹{(exp?.cost_per_email_inr ?? 0).toFixed(3)}</div>
                         <div className="adm-kpi-meta">
                           <span>Avg variable unit cost</span>
-                          <span>INR @ ₹{exp?.usd_to_inr ?? 87}/$</span>
+                          <span>{exp?.usd_to_inr_source === "live" ? "Live FX" : "FX"} ₹{exp?.usd_to_inr ?? 92.95}/$</span>
                         </div>
                       </div>
                     </section>
@@ -2239,9 +2250,27 @@ export function AdminConsoleClient({
                             </h2>
                             <p className="adm-card-sub">Model monthly pricing, utilization, and break-even before launching Razorpay</p>
                           </div>
-                          <span className={`adm-pill ${expectedNetProfit >= 0 ? "adm-pill-ok" : "adm-pill-err"}`}>
-                            {expectedMarginPct.toFixed(1)}% Net Margin
-                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            {exp && (
+                              <button
+                                type="button"
+                                className="adm-btn adm-btn-secondary"
+                                style={{ padding: "4px 9px", fontSize: 11 }}
+                                onClick={() =>
+                                  setProfitSim((p) => ({
+                                    ...p,
+                                    aiCostPerEmailInr: Number((exp.ai_cost_per_call_inr ?? 0.03).toFixed(3)),
+                                    waCostPerAlertInr: Number((exp.wa_cost_per_alert_inr ?? 0).toFixed(3)),
+                                  }))
+                                }
+                              >
+                                Use Live DB Costs
+                              </button>
+                            )}
+                            <span className={`adm-pill ${expectedNetProfit >= 0 ? "adm-pill-ok" : "adm-pill-err"}`}>
+                              {expectedMarginPct.toFixed(1)}% Net Margin
+                            </span>
+                          </div>
                         </div>
 
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
@@ -2304,7 +2333,7 @@ export function AdminConsoleClient({
                                 step="0.01"
                                 min={0}
                                 className="adm-input"
-                                title="AI cost per email in INR (Claude Haiku ~₹0.22)"
+                                title="AI cost per email in INR (Bedrock Claude Haiku 5.5 ~₹0.03)"
                                 value={profitSim.aiCostPerEmailInr}
                                 onChange={(e) => setProfitSim((p) => ({ ...p, aiCostPerEmailInr: Math.max(0, Number(e.target.value) || 0) }))}
                               />
@@ -2313,7 +2342,7 @@ export function AdminConsoleClient({
                                 step="0.005"
                                 min={0}
                                 className="adm-input"
-                                title="WhatsApp cost per alert in INR (~₹0.136 incl. GST)"
+                                title="Blended WhatsApp cost per email in INR (₹0 inside 24h window; ₹0.136 per Utility template incl. GST)"
                                 value={profitSim.waCostPerAlertInr}
                                 onChange={(e) => setProfitSim((p) => ({ ...p, waCostPerAlertInr: Math.max(0, Number(e.target.value) || 0) }))}
                               />
@@ -4443,6 +4472,80 @@ export function AdminConsoleClient({
                           <span style={{ color: "var(--muted)" }}>Current Login Mode</span>
                           <span className={`adm-pill ${companyForm.admin_2fa_enabled ? "adm-pill-ok" : "adm-pill-muted"}`}>
                             {companyForm.admin_2fa_enabled ? "Password + Email OTP" : "Password Only"}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Ultra-Sensitive Super Admin Switch: Unlimited Out-of-Window WhatsApp Templates (Default OFF) */}
+                      <div
+                        className="adm-card"
+                        style={{
+                          borderColor: unlimitedTemplatesEnabled ? "rgba(194, 84, 74, 0.65)" : "var(--line)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                          <div>
+                            <h2
+                              className="adm-card-title"
+                              style={{ color: unlimitedTemplatesEnabled ? "#b83b31" : "var(--ink)" }}
+                            >
+                              <ShieldAlert size={16} /> Unlimited Paid Templates (Out-of-Window)
+                            </h2>
+                            <p className="adm-card-sub">
+                              {unlimitedTemplatesEnabled
+                                ? "BILLING ACTIVE — sends ₹0.136 Utility templates even when 24h window is closed"
+                                : "OFF (Trial Cost Guard) — holds per-email sends after 24h; uses 1 pre-expiry reminder"}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={unlimitedTemplatesEnabled}
+                            aria-label="Toggle Unlimited Out-of-Window WhatsApp Templates"
+                            data-on={String(unlimitedTemplatesEnabled)}
+                            className="adm-switch"
+                            disabled={!isSuperAdmin}
+                            onClick={() => {
+                              const nextEnabled = !unlimitedTemplatesEnabled;
+                              askConfirm(
+                                nextEnabled
+                                  ? "Enable Unlimited Out-of-Window Paid Templates?"
+                                  : "Turn OFF Unlimited Out-of-Window Paid Templates?",
+                                nextEnabled
+                                  ? "SENSITIVE BILLING SWITCH: When ON, Strike will continuously send paid Meta Utility templates (₹0.136/msg) for every email even after a user's 24-hour free session closes. Keep this OFF during the 7-day free trial until paid Monthly subscriptions launch!"
+                                  : "Strike will return to Trial Cost-Protection Mode: free ₹0 messages inside active 24h sessions + 1 gentle pre-expiry reminder template before window close.",
+                                async () => {
+                                  const r = await fetch("/api/admin/settings", {
+                                    method: "PUT",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ unlimited_template_delivery: nextEnabled }),
+                                  });
+                                  if (r.ok) {
+                                    setUnlimitedTemplatesEnabled(nextEnabled);
+                                    showNotice(
+                                      nextEnabled
+                                        ? "Enabled Unlimited Out-of-Window WhatsApp Templates (Billing Active)."
+                                        : "Trial Cost-Protection active — Unlimited Out-of-Window Templates turned OFF.",
+                                      "success",
+                                    );
+                                  } else {
+                                    showNotice("Failed to update WhatsApp template delivery policy.", "error");
+                                  }
+                                },
+                                nextEnabled,
+                              );
+                            }}
+                          >
+                            <span className="adm-switch-thumb" />
+                          </button>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
+                          <span style={{ color: "var(--muted)" }}>Out-of-Window Policy</span>
+                          <span className={`adm-pill ${unlimitedTemplatesEnabled ? "adm-pill-err" : "adm-pill-ok"}`}>
+                            {unlimitedTemplatesEnabled ? "Continuous Paid Templates (₹0.136)" : "Trial Cost Guard (OFF)"}
                           </span>
                         </div>
                       </div>

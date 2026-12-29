@@ -1,752 +1,526 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Strike V2 — Summary Digests Tab (Repurposed from processing-tab.tsx)
+ *
+ * Familiar, plain-English hub where any user can pick a WhatsApp Summary
+ * Digest format (Today's Summary, 2-Day Catch-Up, 7-Day Weekly Summary, or
+ * Most Important Only), preview how it looks using their real inbox items,
+ * send it immediately to WhatsApp, or set an automatic delivery schedule.
+ *
+ * Zero technical jargon, zero internal delivery-session terminology, zero emojis
+ * in UI components (Lucide icons only).
+ * ═══════════════════════════════════════════════════════════════════════════ */
 "use client";
 
-import type { DashboardCounts } from "@/common/types/domain";
-import { getPipelineControls } from "@/common/pipeline-controls";
-import { PipelineControls } from "./pipeline-controls";
-import ui from "./modern-tabs.module.css";
-
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  Flame,
-  Loader2,
+  AlertCircle,
+  Calendar,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  FileText,
   Mail,
-  Radio,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  Smartphone,
-  Sparkles,
-  Tag,
+  MessageCircle,
+  Send,
+  Settings2,
+  Star,
   Zap,
 } from "lucide-react";
+import type { EmailMessage, UserSettings } from "../dashboard-shell";
+import { decode_html_entities } from "@/shared/email-sanitizer";
 
-import type { ConnectedAccount, EmailMessage, ProcessingJob, UserSettings } from "../dashboard-shell";
-import { MessageDetailDrawer } from "../message-detail-drawer";
-import { decodeHtmlEntities } from "@/common/types/domain";
+type DigestPeriod = "1d" | "2d" | "7d" | "important";
+type DigestSchedule = "manual" | "daily" | "every_2d" | "weekly";
 
-type ProcessingTabProps = {
-  counts?: DashboardCounts;
-  onUpdateUserSettings?: (settings: UserSettings) => void;
-  jobs: ProcessingJob[];
-  messages?: EmailMessage[];
-  accounts?: ConnectedAccount[];
-  userSettings?: UserSettings | null;
+type SummaryDigestsTabProps = {
+  messages: EmailMessage[];
+  userSettings: UserSettings | null;
+  onUpdateUserSettings: (updates: Partial<UserSettings>) => void;
+  onNavigateSettings: () => void;
 };
 
-type ActivityFilter = "all" | "whatsapp" | "important" | "filtered";
+const DIGEST_TEMPLATES: Array<{
+  key: DigestPeriod;
+  title: string;
+  subtitle: string;
+  badge: string;
+  hours: number;
+  icon: typeof Calendar;
+}> = [
+  {
+    key: "1d",
+    title: "Today's Summary",
+    subtitle: "All important emails and reminders from the last 24 hours in one short read.",
+    badge: "Single-Day",
+    hours: 24,
+    icon: Clock,
+  },
+  {
+    key: "2d",
+    title: "2-Day Catch-Up",
+    subtitle: "Great after a busy couple of days — summarizes important updates from the past 48 hours.",
+    badge: "2 Days",
+    hours: 48,
+    icon: Calendar,
+  },
+  {
+    key: "7d",
+    title: "7-Day Weekly Summary",
+    subtitle: "A clean weekly roundup of key conversations, bills, and pending tasks from the past week.",
+    badge: "7 Days",
+    hours: 168,
+    icon: CalendarDays,
+  },
+  {
+    key: "important",
+    title: "Most Important Only",
+    subtitle: "Strictly urgent messages, direct personal conversations, and deadlines that need your reply.",
+    badge: "Top Priority",
+    hours: 72,
+    icon: Star,
+  },
+];
 
-export function ProcessingTab({
+const SCHEDULE_OPTIONS: Array<{ key: DigestSchedule; label: string; hint: string }> = [
+  { key: "manual", label: "Manual Only", hint: "Send whenever you tap the button" },
+  { key: "daily", label: "Every Day", hint: "Automatic daily summary on WhatsApp" },
+  { key: "every_2d", label: "Every 2 Days", hint: "Automatic 2-day catch-up summary" },
+  { key: "weekly", label: "Every 7 Days", hint: "Automatic weekly summary" },
+];
+
+export function SummaryDigestsTab({
+  messages,
+  userSettings,
   onUpdateUserSettings,
-  counts,
-  jobs = [],
-  messages = [],
-  accounts = [],
-  userSettings = null,
-}: ProcessingTabProps) {
-  const router = useRouter();
-  const [selectedStage, setSelectedStage] = useState(0);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
-  const [selectedMessage, setSelectedMessage] = useState<EmailMessage | null>(null);
-
-  /* Pagination state */
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-
-  const accountMap = useMemo(
-    () => new Map(accounts.map((a) => [a.id, a.email_address])),
-    [accounts]
+  onNavigateSettings,
+}: SummaryDigestsTabProps) {
+  const [selectedPeriod, setSelectedPeriod] = useState<DigestPeriod>(
+    userSettings?.digest_default_period || "1d",
   );
+  const [schedule, setSchedule] = useState<DigestSchedule>(
+    userSettings?.digest_schedule || "manual",
+  );
+  const [sending, setSending] = useState(false);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  /* Compute Funnel Counts */
-  const threshold =
-    typeof userSettings?.importance_threshold === "string"
-      ? parseFloat(userSettings.importance_threshold)
-      : (userSettings?.importance_threshold ?? 0.7);
-  const totalReceived = counts?.received ?? messages.length;
-  const controls = getPipelineControls({ pipeline: userSettings?.pipeline, disable_processing: userSettings?.disable_processing });
-  const receiving = controls.receive_emails && accounts.some(account => account.connection_status === "connected");
-  const hasWhatsApp = controls.send_whatsapp && Boolean(userSettings?.whatsapp_destination);
+  const hasWhatsApp = Boolean(userSettings?.whatsapp_destination);
+  const activeTemplate = DIGEST_TEMPLATES.find((t) => t.key === selectedPeriod) || DIGEST_TEMPLATES[0];
 
-  /* Derive live activity items with human-friendly outcomes */
-  const activityItems = useMemo(() => {
-    return messages.map((m) => {
-      const isImportant =
-        m.ai_category === "important" ||
-        (typeof m.ai_importance === "number" && m.ai_importance >= threshold);
+  // Build real preview items from the user's actual inbox (zero fake placeholder emails)
+  const previewEmails = useMemo(() => {
+    const cutoffMs = Date.now() - activeTemplate.hours * 3600 * 1000;
+    return messages
+      .filter((m) => {
+        if (m.processing_status === "DISCARDED") return false;
+        if (m.ai_category === "spam" || m.ai_category === "promotional") return false;
+        if (m.received_at && Date.parse(m.received_at) < cutoffMs) return false;
+        if (selectedPeriod === "important") {
+          return m.ai_category === "important" || (m.ai_importance ?? 0) >= 0.7;
+        }
+        return true;
+      })
+      .slice(0, 4);
+  }, [messages, activeTemplate.hours, selectedPeriod]);
 
-      let outcome: {
-        label: string;
-        color: string;
-        bg: string;
-        type: ActivityFilter;
-      };
-
-      const failedJob = jobs.find(job => job.message_id === m.id && (job.status === "failed" || job.status === "retrying"));
-      if (m.processing_status === "DELIVERED") {
-        outcome = {
-          label: "📱 Sent to WhatsApp",
-          color: "#16a34a",
-          bg: "rgba(34, 197, 94, 0.12)",
-          type: "whatsapp",
-        };
-      } else if (m.delivery_status && m.delivery_status !== "pending") {
-        const deliveryLabels: Record<string, string> = {sending:"Sending to WhatsApp",accepted:"WhatsApp accepted; awaiting delivery receipt",failed:"WhatsApp delivery failed",unknown:"Delivery outcome unknown; review required",skipped:"WhatsApp skipped by saved preferences"};
-        outcome = {label:deliveryLabels[m.delivery_status] || m.delivery_status,color:"var(--muted)",bg:"var(--surface-muted)",type:"all"};
-      } else if (failedJob) {
-        outcome = { label: `${failedJob.stage}: ${failedJob.status}`, color: "#ef4444", bg: "var(--surface-muted)", type: "all" };
-      } else if (m.processing_status === "DELIVERY_PENDING" || m.processing_status === "DELIVERING") {
-        outcome = { label: m.processing_status === "DELIVERING" ? "Delivery awaiting confirmation" : "Waiting for WhatsApp messaging window", color: "var(--muted)", bg: "var(--surface-muted)", type: "all" };
-      } else if (m.processing_status === "DISCARDED") {
-        outcome = { label: "Filtered by email rules", color: "#d97706", bg: "var(--surface-muted)", type: "filtered" };
-      } else if (jobs.some(job => job.message_id === m.id && job.result?.metadata?.reason === "historical_ai_not_run")) {
-        outcome = {label:"Historical email · AI not run",color:"var(--muted)",bg:"var(--surface-muted)",type:"all"};
-      } else if (isImportant) {
-        outcome = {
-          label: "⚡ Priority email",
-          color: "var(--info)",
-          bg: "var(--surface-muted)",
-          type: "important",
-        };
-      } else if (m.ai_category === "promotional") {
-        outcome = {
-          label: "🏷️ Classified as promotional",
-          color: "#d97706",
-          bg: "rgba(217, 119, 6, 0.12)",
-          type: "all",
-        };
-      } else if (m.ai_category === "spam") {
-        outcome = {
-          label: "🛡️ Classified as spam",
-          color: "#ef4444",
-          bg: "rgba(239, 68, 68, 0.12)",
-          type: "all",
-        };
-      } else if (m.processing_status === "RECEIVED" || m.processing_status === "pending") {
-        outcome = {
-          label: "⏳ Awaiting processing",
-          color: "var(--muted)",
-          bg: "var(--surface-muted)",
-          type: "all",
-        };
-      } else {
-        outcome = {
-          label: `Saved · ${(m.processing_status || "received").toLowerCase().replaceAll("_", " ")}`,
-          color: "var(--brand-plum)",
-          bg: "var(--surface-pill)",
-          type: "all",
-        };
-      }
-
-      return {
-        message: m,
-        sourceEmail: accountMap.get(m.account_id) || "Connected inbox",
-        outcome,
-        isImportant,
-      };
-    });
-  }, [messages, threshold, accountMap, jobs]);
-
-  /* Synchronized Funnel & Badge Counts */
-  const triagedCount = counts?.triaged ?? messages.filter((message) => Boolean(message.ai_category)).length;
-  const importantCount = counts?.important ?? activityItems.filter((item) => item.isImportant).length;
-  const noiseCount = counts?.filtered ?? activityItems.filter((item) => item.outcome.type === "filtered").length;
-  const whatsappDeliveredCount = counts?.delivered ?? activityItems.filter(
-    (item) => item.message.processing_status === "DELIVERED"
-  ).length;
-
-  const noiseReductionPercent =
-    totalReceived > 0 ? Math.round((noiseCount / totalReceived) * 100) : 0;
-
-  /* Filter activity items */
-  const filteredActivity = useMemo(() => {
-    let result = [...activityItems];
-
-    if (activityFilter === "whatsapp") {
-      result = result.filter(
-        (item) => item.message.processing_status === "DELIVERED"
-      );
-    } else if (activityFilter === "important") {
-      result = result.filter((item) => item.isImportant);
-    } else if (activityFilter === "filtered") {
-      result = result.filter((item) => item.outcome.type === "filtered");
+  async function handle_send_digest_now() {
+    if (!hasWhatsApp) {
+      setFeedback({
+        kind: "err",
+        text: "Add your WhatsApp number in Settings first so we can deliver your summary.",
+      });
+      return;
     }
-
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      result = result.filter(
-        (item) =>
-          item.message.subject?.toLowerCase().includes(q) ||
-          item.message.sender?.raw?.toLowerCase().includes(q)
-      );
-    }
-
-    return result;
-  }, [activityItems, activityFilter, search]);
-
-  /* Pagination */
-  const totalPages = Math.max(1, Math.ceil(filteredActivity.length / pageSize));
-  const validCurrentPage = Math.min(currentPage, totalPages);
-  const startIndex = (validCurrentPage - 1) * pageSize;
-  const endIndex = Math.min(startIndex + pageSize, filteredActivity.length);
-  const paginatedActivity = filteredActivity.slice(startIndex, endIndex);
-
-  async function handleProcessJobs() {
-    setIsProcessing(true);
-    setStatusMessage("Processing queued email stages…");
-
+    setSending(true);
+    setFeedback(null);
     try {
-      const res = await fetch("/api/jobs/process", {
+      const res = await fetch("/api/whatsapp/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ batchSize: 25 }),
+        body: JSON.stringify({
+          action: "send_digest",
+          period: selectedPeriod,
+          schedule,
+        }),
       });
-      const data = await res.json();
-
-      if (data.status === "success") {
-        setStatusMessage(`✓ Ran ${data.processed} stages (${data.succeeded} succeeded, ${data.failed} failed)`);
-        router.refresh();
+      const data = (await res.json()) as { success?: boolean; message?: string; error?: string };
+      if (res.ok && data.success) {
+        onUpdateUserSettings({
+          digest_schedule: schedule,
+          digest_default_period: selectedPeriod,
+        });
+        setFeedback({
+          kind: "ok",
+          text: data.message || `Sent ${activeTemplate.title} to your WhatsApp!`,
+        });
       } else {
-        setStatusMessage(`Error: ${data.message || "Scan failed"}`);
+        setFeedback({
+          kind: "err",
+          text: data.error || "Could not send summary right now. Please try again.",
+        });
       }
     } catch {
-      setStatusMessage("Scan failed");
+      setFeedback({ kind: "err", text: "Could not send summary right now. Please try again." });
     } finally {
-      setTimeout(() => {
-        setIsProcessing(false);
-        setStatusMessage(null);
-      }, 3500);
+      setSending(false);
+    }
+  }
+
+  async function handle_save_schedule(nextSchedule: DigestSchedule) {
+    setSchedule(nextSchedule);
+    setSavingSchedule(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/whatsapp/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save_digest_schedule",
+          period: selectedPeriod,
+          schedule: nextSchedule,
+        }),
+      });
+      const data = (await res.json()) as { success?: boolean; message?: string; error?: string };
+      if (res.ok && data.success) {
+        onUpdateUserSettings({
+          digest_schedule: nextSchedule,
+          digest_default_period: selectedPeriod,
+        });
+        setFeedback({ kind: "ok", text: "Saved your summary schedule preference." });
+      }
+    } finally {
+      setSavingSchedule(false);
     }
   }
 
   return (
-    <div className={ui.page}>
-      <PipelineControls userSettings={userSettings} onSave={onUpdateUserSettings} />
-      {/* Header */}
-      <div className="dashboard-title-row" style={{ alignItems: "flex-start", flexWrap: "wrap", gap: "16px" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <style>{`
+        .dg-split { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 18px; align-items: start; }
+        .dg-left { grid-column: span 7; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+        .dg-right { grid-column: span 5; position: sticky; top: 88px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+        .dg-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; box-shadow: var(--card-shadow); display: flex; flex-direction: column; gap: 14px; }
+        .dg-tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        @media (max-width: 1080px) {
+          .dg-left, .dg-right { grid-column: span 12; position: static; }
+        }
+        @media (max-width: 620px) {
+          .dg-tpl-grid { grid-template-columns: 1fr; }
+        }
+      `}</style>
+
+      {/* Page Header */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <p className="eyebrow">LIVE INTELLIGENCE PIPELINE</p>
-          <h1>Pipeline & AI Activity</h1>
-          <p className="dashboard-subtitle">
-            Real-time visibility into how Strike automatically scans, classifies, and delivers your inbox intelligence.
+          <h1 style={{ margin: 0, fontSize: "1.45rem", fontWeight: 750, letterSpacing: "-0.02em", color: "var(--ink)" }}>
+            Summary Digests
+          </h1>
+          <p style={{ margin: "3px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>
+            Pick a 1-day, 2-day, or 7-day summary template to get a clean overview of your inbox on WhatsApp anytime.
           </p>
         </div>
 
-        <div className="dashboard-toolbar" style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+        <button
+          type="button"
+          className="primary-button"
+          disabled={sending}
+          onClick={() => void handle_send_digest_now()}
+          style={{
+            padding: "9px 18px",
+            borderRadius: 9,
+            fontSize: "0.85rem",
+            fontWeight: 700,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 7,
+          }}
+        >
+          <Send size={15} />
+          <span>{sending ? "Sending to WhatsApp…" : `Send ${activeTemplate.title} Now`}</span>
+        </button>
+      </div>
+
+      {!hasWhatsApp && (
+        <div
+          style={{
+            padding: "13px 16px",
+            borderRadius: 12,
+            border: "1px solid var(--priority-line)",
+            background: "var(--priority-surface)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: "0.85rem", color: "var(--ink)" }}>
+            <MessageCircle size={17} style={{ color: "var(--brand-plum)", flexShrink: 0 }} />
+            <span>Add your WhatsApp number in Settings first so Strike can deliver summary digests to your phone.</span>
+          </div>
           <button
-            className="primary-button"
-            disabled={isProcessing}
-            onClick={handleProcessJobs}
             type="button"
-            style={{ display: "inline-flex", alignItems: "center", gap: "8px", height: "38px" }}
+            className="secondary-button"
+            onClick={onNavigateSettings}
+            style={{ padding: "7px 13px", borderRadius: 8, fontSize: "0.8rem", fontWeight: 650, display: "inline-flex", alignItems: "center", gap: 6 }}
           >
-            {isProcessing ? (
-              <Loader2 size={15} className="spin-icon" />
-            ) : (
-              <RefreshCw size={15} />
-            )}
-            <span>{statusMessage || (isProcessing ? "Scanning…" : "Process queued emails")}</span>
+            <Settings2 size={14} /> Add WhatsApp Number
           </button>
-          <span style={{ fontSize: "11px", color: "var(--muted)", fontStyle: "italic" }}>
-            Saved controls govern email ingestion and processing.
-          </span>
         </div>
-      </div>
+      )}
 
-      {/* 1. Live System Health Status Bar */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: "12px",
-          marginBottom: "20px",
-        }}
-      >
-        {/* Gmail Push */}
-        <div className="panel" style={{ padding: "14px 16px", margin: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "12px", fontWeight: 700, color: "var(--muted)" }}>
-              <Radio size={14} style={{ color: receiving ? "#16a34a" : "var(--muted)" }} />
-              <span>GMAIL STREAM</span>
-            </div>
-            <span style={{
-              width: "7px",
-              height: "7px",
-              borderRadius: "50%",
-              background: receiving ? "#16a34a" : "#d97706",
-              boxShadow: receiving ? "0 0 6px #16a34a" : "none",
-            }} />
-          </div>
-          <div style={{ fontSize: "14px", fontWeight: 750, color: "var(--ink)" }}>
-            {receiving ? "Enabled" : controls.receive_emails ? "No connected account" : "Paused"}
-          </div>
-          <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "2px" }}>
-            {accounts.length} connected mailbox(es)
-          </div>
+      {feedback && (
+        <div
+          style={{
+            padding: "11px 14px",
+            borderRadius: 10,
+            fontSize: "0.84rem",
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            background: feedback.kind === "ok" ? "var(--priority-surface)" : "rgba(194, 84, 74, 0.12)",
+            border: `1px solid ${feedback.kind === "ok" ? "var(--priority-line)" : "rgba(194, 84, 74, 0.35)"}`,
+            color: feedback.kind === "ok" ? "var(--ink)" : "#b83b31",
+          }}
+        >
+          {feedback.kind === "ok" ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+          <span>{feedback.text}</span>
         </div>
+      )}
 
-        {/* AI Engine */}
-        <div className="panel" style={{ padding: "14px 16px", margin: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "12px", fontWeight: 700, color: "var(--muted)" }}>
-              <Sparkles size={14} style={{ color: "var(--brand-plum)" }} />
-              <span>AI TRIAGE ENGINE</span>
-            </div>
-            <span style={{
-              width: "7px",
-              height: "7px",
-              borderRadius: "50%",
-              background: controls.use_ai ? "#16a34a" : "var(--line)",
-              boxShadow: controls.use_ai ? "0 0 6px #16a34a" : "none",
-            }} />
-          </div>
-          <div style={{ fontSize: "14px", fontWeight: 750, color: "var(--ink)" }}>
-            {controls.use_ai ? "AI enabled" : "AI paused"}
-          </div>
-          <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "2px" }}>
-            {controls.use_ai ? "Custom VIP & priority rules applied" : "Basic email previews; no AI usage"}
-          </div>
-        </div>
-
-        {/* WhatsApp Delivery */}
-        <div className="panel" style={{ padding: "14px 16px", margin: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "12px", fontWeight: 700, color: "var(--muted)" }}>
-              <Smartphone size={14} style={{ color: hasWhatsApp ? "#16a34a" : "var(--muted)" }} />
-              <span>WHATSAPP STREAM</span>
-            </div>
-            <span style={{
-              width: "7px",
-              height: "7px",
-              borderRadius: "50%",
-              background: hasWhatsApp ? "#16a34a" : "var(--line)",
-              boxShadow: hasWhatsApp ? "0 0 6px #16a34a" : "none",
-            }} />
-          </div>
-          <div style={{ fontSize: "14px", fontWeight: 750, color: "var(--ink)", fontFamily: hasWhatsApp ? "var(--font-mono, monospace)" : "inherit" }}>
-            {hasWhatsApp ? userSettings?.whatsapp_destination : controls.send_whatsapp ? "Not configured" : "Paused"}
-          </div>
-          <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "2px" }}>
-            {hasWhatsApp ? "Delivery enabled; subject to messaging window" : controls.send_whatsapp ? "Configure in Settings tab" : "Emails remain in the dashboard"}
-          </div>
-        </div>
-
-        {/* Noise Reduction Rate */}
-        <div className="panel" style={{ padding: "14px 16px", margin: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "12px", fontWeight: 700, color: "var(--muted)" }}>
-              <Zap size={14} style={{ color: "#d97706" }} />
-              <span>NOISE FILTERED</span>
-            </div>
-            <span style={{ fontSize: "11px", fontWeight: 700, color: "#d97706" }}>
-              {noiseReductionPercent}%
-            </span>
-          </div>
-          <div style={{ fontSize: "14px", fontWeight: 750, color: "var(--ink)" }}>
-            {noiseCount} Emails Suppressed
-          </div>
-          <div style={{ fontSize: "11.5px", color: "var(--muted)", marginTop: "2px" }}>
-            Clutter kept quiet to save you time
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Human-Friendly AI Intelligence Funnel */}
-      <div className="panel pipeline-panel" style={{ marginBottom: "20px" }}>
-        <div className="panel-heading" style={{ marginBottom: "14px" }}>
-          <div>
-            <p className="eyebrow">INTELLIGENCE FUNNEL</p>
-            <h2>How Strike Protects Your Attention</h2>
-            <p style={{ fontSize: "12.5px", color: "var(--muted)", margin: "3px 0 0 0" }}>
-              Strike continuously scans all incoming email, filters out spam & promotional noise, and only delivers executive briefs for what truly matters.
-            </p>
-          </div>
-        </div>
-
-        <div className={ui.pipelineStages} aria-label="Explore processing stages">
-          {[
-            { label: "Ingested", count: totalReceived, icon: Mail, filter: "all" as const },
-            { label: "AI screened", count: triagedCount, icon: Sparkles, filter: "all" as const },
-            { label: "Filtered noise", count: noiseCount, icon: Tag, filter: "filtered" as const },
-            { label: "High priority", count: importantCount, icon: Flame, filter: "important" as const },
-            { label: "WhatsApp stream", count: whatsappDeliveredCount, icon: Smartphone, filter: "whatsapp" as const },
-          ].map((stage, index) => (
-            <button key={stage.label} type="button" aria-pressed={selectedStage === index} aria-controls="processing-stage-detail"
-              onClick={() => { setSelectedStage(index); setActivityFilter(stage.filter); setCurrentPage(1); }}>
-              <span className={ui.stageTop}><stage.icon size={18} /><small>0{index + 1}</small></span>
-              <strong>{stage.count.toLocaleString()}</strong><span>{stage.label}</span>
-              <span className={ui.stageTrack}><i style={{ width: `${totalReceived ? Math.min(100, stage.count / totalReceived * 100) : 0}%` }} /></span>
-            </button>
-          ))}
-        </div>
-        <div id="processing-stage-detail" className={ui.stageDetail} aria-live="polite">
-          <Sparkles size={17} />
-          <p>{[
-            "Every connected mailbox, in one place. The activity stream below shows your incoming email.",
-            "Explore the AI category, importance score, and reasoning by opening any email in the activity stream.",
-            "Routine and promotional messages stay available for review. The activity stream is now filtered to these quieter conversations.",
-            `Emails marked important or scored at least ${Math.round(threshold * 100)}% are shown below. Open a message to review its brief and next steps.`,
-            "This view includes priority emails routed toward WhatsApp. A configured connection does not confirm delivery; inspect a message for its recorded status.",
-          ][selectedStage]}</p>
-        </div>
-      </div>
-
-      {/* 3. Live Email Activity Stream (Replaces Cryptic Job ID Table) */}
-      <div className="panel messages-table-panel">
-        <div className="panel-heading" style={{ padding: "16px 20px 12px", borderBottom: "1px solid var(--line)" }}>
-          <div>
-            <p className="eyebrow">LIVE EMAIL STREAM</p>
-            <h2>Live Processing Activity</h2>
-            <p style={{ fontSize: "12.5px", color: "var(--muted)", margin: "2px 0 0 0" }}>
-              Click any email below to inspect its detailed AI reasoning, extracted action items, and direct Gmail link.
-            </p>
-          </div>
-        </div>
-
-        {/* Filter Pills & Search Bar */}
-        <div style={{ padding: "12px 20px", display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", borderBottom: "1px solid var(--line)" }}>
-          <div className="search-input-wrapper" style={{ minWidth: "220px", flex: 1 }}>
-            <Search size={15} />
-            <input
-              className="search-input"
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search activity by subject or sender…"
-              type="text"
-              value={search}
-            />
-          </div>
-
-          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              onClick={() => setActivityFilter("all")}
-              style={{
-                padding: "6px 12px",
-                borderRadius: "8px",
-                fontSize: "12px",
-                fontWeight: 650,
-                border: activityFilter === "all" ? "1px solid var(--brand-plum)" : "1px solid var(--line)",
-                background: activityFilter === "all" ? "var(--surface-pill)" : "var(--surface)",
-                color: activityFilter === "all" ? "var(--brand-plum)" : "var(--muted)",
-                cursor: "pointer",
-              }}
-            >
-              All Activity ({activityItems.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActivityFilter("whatsapp")}
-              style={{
-                padding: "6px 12px",
-                borderRadius: "8px",
-                fontSize: "12px",
-                fontWeight: 650,
-                border: activityFilter === "whatsapp" ? "1px solid #16a34a" : "1px solid var(--line)",
-                background: activityFilter === "whatsapp" ? "rgba(34, 197, 94, 0.12)" : "var(--surface)",
-                color: activityFilter === "whatsapp" ? "#16a34a" : "var(--muted)",
-                cursor: "pointer",
-              }}
-            >
-              📱 WhatsApp Stream ({whatsappDeliveredCount})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActivityFilter("important")}
-              style={{
-                padding: "6px 12px",
-                borderRadius: "8px",
-                fontSize: "12px",
-                fontWeight: 650,
-                border: activityFilter === "important" ? "1px solid var(--info)" : "1px solid var(--line)",
-                background: activityFilter === "important" ? "var(--surface-muted)" : "var(--surface)",
-                color: activityFilter === "important" ? "var(--info)" : "var(--muted)",
-                cursor: "pointer",
-              }}
-            >
-              ⚡ Important Briefs ({importantCount})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActivityFilter("filtered")}
-              style={{
-                padding: "6px 12px",
-                borderRadius: "8px",
-                fontSize: "12px",
-                fontWeight: 650,
-                border: activityFilter === "filtered" ? "1px solid #d97706" : "1px solid var(--line)",
-                background: activityFilter === "filtered" ? "rgba(217, 119, 6, 0.12)" : "var(--surface)",
-                color: activityFilter === "filtered" ? "#d97706" : "var(--muted)",
-                cursor: "pointer",
-              }}
-            >
-              🗄️ Filtered Noise ({noiseCount})
-            </button>
-          </div>
-        </div>
-
-        {/* Desktop Table View */}
-        {filteredActivity.length > 0 ? (
-          <>
-            <div className="messages-desktop-table-container">
-              <table className="messages-table">
-                <thead>
-                  <tr>
-                    <th>Email & Sender</th>
-                    <th>To Mailbox</th>
-                    <th>AI Classification</th>
-                    <th>Pipeline Outcome</th>
-                    <th>Received</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paginatedActivity.map(({ message, sourceEmail, outcome }) => {
-                    return (
-                      <tr
-                        key={message.id}
-                        className="message-table-row clickable-row"
-                        onClick={() => setSelectedMessage(message)}
-                        title="Click to inspect AI reasoning and full intelligence"
-                      >
-                        {/* Sender & Subject */}
-                        <td className="msg-sender-cell" style={{ maxWidth: "260px" }}>
-                          <span className="msg-sender-avatar">
-                            {(decodeHtmlEntities(message.sender?.raw) || "?")[0].toUpperCase()}
-                          </span>
-                          <div style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
-                            <span className="msg-sender-text" style={{ fontWeight: 650 }}>
-                              {decodeHtmlEntities(message.sender?.raw)?.split("<")[0]?.trim() || decodeHtmlEntities(message.sender?.raw) || "Unknown"}
-                            </span>
-                            <span style={{ fontSize: "12px", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {decodeHtmlEntities(message.subject) || "(No Subject)"}
-                            </span>
-                          </div>
-                        </td>
-
-                        {/* Mailbox */}
-                        <td>
-                          <span
-                            style={{
-                              fontSize: "0.72rem",
-                              padding: "2px 7px",
-                              borderRadius: "6px",
-                              background: "var(--surface-muted)",
-                              border: "1px solid var(--line)",
-                              color: "var(--muted)",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "4px",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            <Mail size={10} />
-                            <span>{sourceEmail}</span>
-                          </span>
-                        </td>
-
-                        {/* AI Classification Badge */}
-                        <td>
-                          {message.ai_category ? (
-                            <span
-                              className={`status-badge ${
-                                message.ai_category === "important"
-                                  ? "badge-success"
-                                  : message.ai_category === "promotional"
-                                  ? "badge-waiting"
-                                  : message.ai_category === "spam"
-                                  ? "badge-error"
-                                  : "badge-processing"
-                              }`}
-                              style={{ fontSize: "0.7rem", padding: "2px 8px" }}
-                            >
-                              {message.ai_category.toUpperCase()}
-                              {typeof message.ai_importance === "number" && ` (${Math.round(message.ai_importance * 100)}%)`}
-                            </span>
-                          ) : (
-                            <span className="status-badge badge-waiting" style={{ fontSize: "0.7rem", padding: "2px 8px" }}>
-                              PENDING
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Pipeline Outcome Badge */}
-                        <td>
-                          <span
-                            style={{
-                              fontSize: "0.75rem",
-                              fontWeight: 650,
-                              padding: "4px 9px",
-                              borderRadius: "7px",
-                              background: outcome.bg,
-                              color: outcome.color,
-                              border: `1px solid ${outcome.color}30`,
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "5px",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {outcome.label}
-                          </span>
-                        </td>
-
-                        {/* Date */}
-                        <td className="msg-date-cell">
-                          {message.received_at
-                            ? new Date(message.received_at).toLocaleString("en-US", {
-                                month: "short",
-                                day: "numeric",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })
-                            : "—"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile Card View */}
-            <div className="messages-mobile-card-list">
-              {paginatedActivity.map(({ message, outcome }) => (
-                <div
-                  key={message.id}
-                  className="messages-mobile-card clickable-row"
-                  onClick={() => setSelectedMessage(message)}
-                  style={{ cursor: "pointer" }}
-                >
-                  <div className="mobile-card-header">
-                    <div className="mobile-card-sender">
-                      <span className="mobile-card-avatar">
-                        {(decodeHtmlEntities(message.sender?.raw) || "?")[0].toUpperCase()}
-                      </span>
-                      <span className="mobile-card-sender-text">
-                        {decodeHtmlEntities(message.sender?.raw)?.split("<")[0]?.trim() || decodeHtmlEntities(message.sender?.raw) || "Unknown"}
-                      </span>
-                    </div>
-                    <span className="mobile-card-date">
-                      {message.received_at
-                        ? new Date(message.received_at).toLocaleDateString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                          })
-                        : "—"}
-                    </span>
-                  </div>
-
-                  <div style={{ fontSize: "13px", fontWeight: 650, color: "var(--ink)", margin: "6px 0 8px 0" }}>
-                    {decodeHtmlEntities(message.subject) || "(No Subject)"}
-                  </div>
-
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
-                    <span
-                      style={{
-                        fontSize: "0.72rem",
-                        fontWeight: 650,
-                        padding: "3px 8px",
-                        borderRadius: "6px",
-                        background: outcome.bg,
-                        color: outcome.color,
-                        border: `1px solid ${outcome.color}30`,
-                      }}
-                    >
-                      {outcome.label}
-                    </span>
-
-                    <span style={{ fontSize: "11.5px", color: "var(--brand-plum)", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                      Inspect <ExternalLink size={11} />
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Pagination Controls */}
-            <div className="messages-pagination-bar">
-              <div className="pagination-info">
-                Showing <strong>{startIndex + 1}</strong>–<strong>{endIndex}</strong> of <strong>{filteredActivity.length}</strong> activity events
-              </div>
-
-              <div className="pagination-controls">
-                <div className="pagination-size-wrapper">
-                  <span className="pagination-size-label">Per page:</span>
-                  <select
-                    aria-label="Activity events per page"
-                    className="pagination-select"
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
-                      setCurrentPage(1);
-                    }}
-                    value={pageSize}
-                  >
-                    <option value={10}>10</option>
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                  </select>
-                </div>
-
-                <div className="pagination-buttons">
-                  <button
-                    aria-label="Previous page"
-                    className="pagination-btn"
-                    disabled={validCurrentPage <= 1}
-                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    type="button"
-                  >
-                    <ChevronLeft size={15} />
-                    <span>Prev</span>
-                  </button>
-                  <span className="pagination-page-indicator">
-                    Page <strong>{validCurrentPage}</strong> of <strong>{totalPages}</strong>
-                  </span>
-                  <button
-                    aria-label="Next page"
-                    className="pagination-btn"
-                    disabled={validCurrentPage >= totalPages}
-                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    type="button"
-                  >
-                    <span>Next</span>
-                    <ChevronRight size={15} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </>
-        ) : (
-          <div className="panel empty-state-panel" style={{ border: "none" }}>
-            <div className="empty-state">
-              <ShieldCheck size={44} strokeWidth={1} />
-              <h3>No activity records found</h3>
-              <p>
-                {messages.length === 0
-                  ? "Connect your Gmail account to begin live monitoring."
-                  : "No emails match your current activity filter."}
+      <div className="dg-split">
+        {/* LEFT COLUMN: Summary Template Picker + Auto-Schedule */}
+        <div className="dg-left">
+          <section className="dg-card">
+            <div>
+              <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <FileText size={16} /> 1. Choose Summary Template
+              </h2>
+              <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                Select how far back you want Strike to summarize your important emails.
               </p>
             </div>
-          </div>
-        )}
-      </div>
 
-      {/* Message Intelligence Drawer */}
-      {selectedMessage && (
-        <MessageDetailDrawer
-          accounts={accounts}
-          message={selectedMessage}
-          onClose={() => setSelectedMessage(null)}
-        />
-      )}
+            <div className="dg-tpl-grid">
+              {DIGEST_TEMPLATES.map((tpl) => {
+                const Icon = tpl.icon;
+                const active = selectedPeriod === tpl.key;
+                return (
+                  <button
+                    key={tpl.key}
+                    type="button"
+                    onClick={() => setSelectedPeriod(tpl.key)}
+                    style={{
+                      textAlign: "left",
+                      padding: "15px 16px",
+                      borderRadius: 12,
+                      border: active ? "2px solid var(--brand-plum)" : "1px solid var(--line)",
+                      background: active ? "var(--priority-surface)" : "var(--surface-muted)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      cursor: "pointer",
+                      transition: "border-color 0.15s ease, background 0.15s ease",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <span
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 9,
+                          background: active ? "var(--brand-plum)" : "var(--surface)",
+                          color: active ? "var(--brand-plum-text)" : "var(--brand-plum)",
+                          display: "grid",
+                          placeItems: "center",
+                        }}
+                      >
+                        <Icon size={16} />
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "0.7rem",
+                          fontWeight: 700,
+                          padding: "3px 9px",
+                          borderRadius: 999,
+                          background: "var(--surface)",
+                          color: "var(--brand-plum)",
+                          border: "1px solid var(--line)",
+                        }}
+                      >
+                        {tpl.badge}
+                      </span>
+                    </div>
+                    <strong style={{ fontSize: "0.92rem", color: "var(--ink)" }}>{tpl.title}</strong>
+                    <span style={{ fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.45 }}>
+                      {tpl.subtitle}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="dg-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                  <Calendar size={16} /> 2. Automatic Repeat Schedule
+                </h2>
+                <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                  Want this summary sent to your WhatsApp automatically on a regular schedule?
+                </p>
+              </div>
+              {savingSchedule && (
+                <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>Saving…</span>
+              )}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10 }}>
+              {SCHEDULE_OPTIONS.map((opt) => {
+                const active = schedule === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => void handle_save_schedule(opt.key)}
+                    style={{
+                      textAlign: "left",
+                      padding: "12px 14px",
+                      borderRadius: 10,
+                      border: active ? "2px solid var(--brand-plum)" : "1px solid var(--line)",
+                      background: active ? "var(--priority-surface)" : "var(--surface-muted)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <strong style={{ display: "block", fontSize: "0.85rem", color: "var(--ink)" }}>
+                      {opt.label}
+                    </strong>
+                    <span style={{ fontSize: "0.74rem", color: "var(--muted)" }}>{opt.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        {/* RIGHT COLUMN: Live WhatsApp Digest Preview */}
+        <aside className="dg-right" aria-label="WhatsApp digest preview">
+          <div className="dg-card" style={{ padding: 0, overflow: "hidden" }}>
+            <div
+              style={{
+                padding: "14px 18px",
+                background: "#1e2821",
+                color: "#f2f6ec",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: "50%",
+                    background: "#d6f58a",
+                    color: "#1e2821",
+                    display: "grid",
+                    placeItems: "center",
+                  }}
+                >
+                  <Zap size={15} />
+                </div>
+                <div>
+                  <strong style={{ display: "block", fontSize: "0.86rem" }}>Strike Alerts</strong>
+                  <span style={{ fontSize: "0.72rem", color: "#b4c0a7" }}>WhatsApp Digest Preview</span>
+                </div>
+              </div>
+              <span
+                style={{
+                  fontSize: "0.7rem",
+                  padding: "3px 8px",
+                  borderRadius: 999,
+                  background: "rgba(214,245,138,0.16)",
+                  color: "#d6f58a",
+                  fontWeight: 700,
+                }}
+              >
+                {activeTemplate.badge}
+              </span>
+            </div>
+
+            <div style={{ padding: 18, background: "var(--surface-muted)" }}>
+              <div
+                style={{
+                  background: "var(--surface)",
+                  border: "1px solid var(--line)",
+                  borderRadius: "4px 14px 14px 14px",
+                  overflow: "hidden",
+                  boxShadow: "0 4px 14px rgba(0,0,0,0.05)",
+                }}
+              >
+                <div style={{ padding: "14px 16px", fontSize: "0.81rem", lineHeight: 1.5, color: "var(--ink)" }}>
+                  <div style={{ fontWeight: 750, marginBottom: 10 }}>
+                    {activeTemplate.title} ({previewEmails.length})
+                  </div>
+
+                  {previewEmails.length === 0 ? (
+                    <div style={{ color: "var(--muted)", padding: "8px 0" }}>
+                      <Mail size={15} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
+                      No important emails in this time range right now — your inbox is all caught up.
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      {previewEmails.map((em, idx) => {
+                        const senderClean = (em.sender?.raw || "Sender").split("<")[0]?.trim() || "Sender";
+                        const shortGist = decode_html_entities(
+                          em.summary?.summary_text || em.snippet || "Tap Expand in WhatsApp to read full details.",
+                        ).slice(0, 105);
+                        return (
+                          <div
+                            key={em.id}
+                            style={{
+                              paddingBottom: idx < previewEmails.length - 1 ? 9 : 0,
+                              borderBottom: idx < previewEmails.length - 1 ? "1px solid var(--line)" : "none",
+                            }}
+                          >
+                            <div style={{ fontWeight: 700 }}>
+                              {idx + 1}. {decode_html_entities(em.subject) || "(No Subject)"}
+                            </div>
+                            <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>From: {senderClean}</div>
+                            <div style={{ fontSize: "0.78rem", color: "var(--ink)", marginTop: 2 }}>
+                              {shortGist}
+                              {shortGist.length >= 105 ? "…" : ""}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {previewEmails.length > 0 && (
+                  <div
+                    style={{
+                      padding: "10px 14px",
+                      borderTop: "1px solid var(--line)",
+                      textAlign: "center",
+                      fontSize: "0.79rem",
+                      fontWeight: 700,
+                      color: "var(--brand-plum)",
+                      background: "var(--priority-surface)",
+                    }}
+                  >
+                    Expand Any Email (1-Tap in WhatsApp)
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
-

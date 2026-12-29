@@ -16,13 +16,19 @@ import {
   ArrowRight,
   Blocks,
   CheckCircle2,
+  FileText,
   Filter,
   Inbox,
+  ListChecks,
   Mail,
   MessageCircle,
+  Plus,
+  Settings2,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { createSupabaseBrowserClient } from "@/database/supabase/browser";
+import { saveUserSettings } from "@/database/user-settings";
 import type { DashboardCounts } from "@/common/types/domain";
 import type { PipelineControls } from "@/common/pipeline-controls";
 import type { ConnectedAccount, EmailMessage, UserSettings } from "../dashboard-shell";
@@ -52,7 +58,7 @@ type HomeStatusTabProps = {
   counts: DashboardCounts;
   userSettings: UserSettings | null;
   onUpdateUserSettings: (updates: Partial<UserSettings>) => void;
-  onNavigate: (tab: "messages" | "mini_apps" | "settings" | "accounts" | "account") => void;
+  onNavigate: (tab: "messages" | "digests" | "mini_apps" | "settings" | "accounts" | "account") => void;
   onSelectMessage: (msg: EmailMessage) => void;
   onConnectGmail: () => void;
 };
@@ -71,6 +77,7 @@ export function HomeStatusTab({
 }: HomeStatusTabProps) {
   const [plan, setPlan] = useState<ClientPlanSummary | null>(null);
   const [savingSwitch, setSavingSwitch] = useState(false);
+  const [savingActionToggle, setSavingActionToggle] = useState(false);
   const [confirmToggle, setConfirmToggle] = useState<{
     key: "use_ai" | "send_whatsapp" | "filter_unwanted";
     nextVal: boolean;
@@ -106,8 +113,30 @@ export function HomeStatusTab({
     send_whatsapp: true,
   };
 
-  const isWindowOpen = userSettings?.window_status === "OPEN";
   const hasWhatsApp = Boolean(userSettings?.whatsapp_destination);
+  const includeActionItems = userSettings?.include_action_items === true;
+
+  async function toggle_action_items_on_home() {
+    setSavingActionToggle(true);
+    const nextVal = !includeActionItems;
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { error } = await saveUserSettings(supabase, {
+        user_id: user.id,
+        notification_preferences: {
+          include_action_items: nextVal,
+        },
+        updated_at: new Date().toISOString(),
+      });
+      if (!error) {
+        onUpdateUserSettings({ include_action_items: nextVal });
+      }
+    } finally {
+      setSavingActionToggle(false);
+    }
+  }
 
   // Top 3 recent important highlights (never a duplicate full email list)
   const highlights = useMemo(() => {
@@ -234,31 +263,30 @@ export function HomeStatusTab({
             <button
               type="button"
               className="primary-button"
-              onClick={() => onNavigate("messages")}
+              onClick={onConnectGmail}
               style={{ padding: "9px 16px", borderRadius: 9, display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.84rem", fontWeight: 700 }}
             >
-              <span>Open Emails</span>
-              <ArrowRight size={15} />
+              <Plus size={15} />
+              <span>Connect New Mail</span>
             </button>
-            {accounts.length === 0 ? (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={onConnectGmail}
-                style={{ padding: "9px 14px", borderRadius: 9, fontSize: "0.84rem", fontWeight: 600 }}
-              >
-                Connect Gmail
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => onNavigate("settings")}
-                style={{ padding: "9px 14px", borderRadius: 9, fontSize: "0.84rem", fontWeight: 600 }}
-              >
-                WhatsApp &amp; Rules
-              </button>
-            )}
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => onNavigate("messages")}
+              style={{ padding: "9px 14px", borderRadius: 9, display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.84rem", fontWeight: 600 }}
+            >
+              <span>Open Emails</span>
+              <ArrowRight size={14} />
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => onNavigate("digests")}
+              style={{ padding: "9px 14px", borderRadius: 9, display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.84rem", fontWeight: 600 }}
+            >
+              <FileText size={14} />
+              <span>Send Summary Digest</span>
+            </button>
           </div>
         </div>
 
@@ -315,25 +343,35 @@ export function HomeStatusTab({
         </div>
       </section>
 
-      {/* 4-Column Value Saved KPI Strip */}
-      <section className="cli-kpi-row" aria-label="Account summary metrics">
-        <div className="cli-kpi-card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      {/* 4-Column Quick-Access Shortcuts & Account Summary Strip */}
+      <section className="cli-kpi-row" aria-label="Quick access and account summary">
+        <button
+          type="button"
+          className="cli-kpi-card"
+          onClick={() => onNavigate("messages")}
+          style={{ textAlign: "left", cursor: "pointer" }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
             <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-              Synced Emails
+              All Emails
             </span>
             <Inbox size={16} style={{ color: "var(--brand-plum)" }} />
           </div>
           <div style={{ fontSize: "1.5rem", fontWeight: 750, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
             {counts.received.toLocaleString()}
           </div>
-          <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Searchable across all dates</span>
-        </div>
+          <span style={{ fontSize: "0.78rem", color: "var(--brand-plum)", fontWeight: 600 }}>Open inbox →</span>
+        </button>
 
-        <div className="cli-kpi-card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <button
+          type="button"
+          className="cli-kpi-card"
+          onClick={() => onNavigate("settings")}
+          style={{ textAlign: "left", cursor: "pointer" }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
             <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-              Noise Filtered Free
+              Spam &amp; Ads Skipped
             </span>
             <Filter size={16} style={{ color: "var(--success)" }} />
           </div>
@@ -341,10 +379,15 @@ export function HomeStatusTab({
             {counts.filtered.toLocaleString()}
           </div>
           <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Never counted in your limit</span>
-        </div>
+        </button>
 
-        <div className="cli-kpi-card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <button
+          type="button"
+          className="cli-kpi-card"
+          onClick={() => onNavigate("digests")}
+          style={{ textAlign: "left", cursor: "pointer" }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
             <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
               WhatsApp Alerts Sent
             </span>
@@ -353,13 +396,18 @@ export function HomeStatusTab({
           <div style={{ fontSize: "1.5rem", fontWeight: 750, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
             {counts.delivered.toLocaleString()}
           </div>
-          <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>Important updates delivered</span>
-        </div>
+          <span style={{ fontSize: "0.78rem", color: "var(--brand-plum)", fontWeight: 600 }}>Send 1d / 7d summary →</span>
+        </button>
 
-        <div className="cli-kpi-card">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <button
+          type="button"
+          className="cli-kpi-card"
+          onClick={() => onNavigate("accounts")}
+          style={{ textAlign: "left", cursor: "pointer" }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
             <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-              Connected Mailboxes
+              Mailboxes
             </span>
             <Mail size={16} style={{ color: "var(--brand-plum)" }} />
           </div>
@@ -369,10 +417,10 @@ export function HomeStatusTab({
               / {plan?.max_mailboxes ?? 5}
             </span>
           </div>
-          <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
-            {accounts.length > 0 ? "Live Gmail sync active" : "Connect your first Gmail"}
+          <span style={{ fontSize: "0.78rem", color: "var(--brand-plum)", fontWeight: 600 }}>
+            + Connect or manage →
           </span>
-        </div>
+        </button>
       </section>
 
       {/* Main 7 / 5 Split: Recent Important Highlights + WhatsApp Status & Quick Switches */}
@@ -455,12 +503,12 @@ export function HomeStatusTab({
           )}
         </div>
 
-        {/* Right: WhatsApp 24h Live Status + Quick Master Switches */}
+        {/* Right: WhatsApp Connection Card + Direct Most-Used Switches */}
         <div className="cli-span-5" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className="cli-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
               <h2 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
-                <MessageCircle size={16} /> WhatsApp Status
+                <MessageCircle size={16} /> WhatsApp Delivery
               </h2>
               <span
                 style={{
@@ -468,51 +516,74 @@ export function HomeStatusTab({
                   fontWeight: 700,
                   padding: "3px 9px",
                   borderRadius: 999,
-                  background: hasWhatsApp && isWindowOpen ? "var(--tint-rose-bg)" : "var(--tint-peach-bg)",
-                  color: hasWhatsApp && isWindowOpen ? "var(--success)" : "var(--warning)",
+                  background: hasWhatsApp ? "var(--tint-rose-bg)" : "var(--tint-peach-bg)",
+                  color: hasWhatsApp ? "var(--success)" : "var(--warning)",
                 }}
               >
-                {!hasWhatsApp ? "Not Set" : isWindowOpen ? "24h Chat Open" : "Reply to Reopen"}
+                {hasWhatsApp ? "Connected" : "Not Connected"}
               </span>
             </div>
             <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--muted)", lineHeight: 1.5 }}>
               {hasWhatsApp
-                ? `Connected to ${userSettings?.whatsapp_destination}. ${isWindowOpen ? "Instant email summaries are ready to deliver." : "Send any quick reply on WhatsApp to reopen instant delivery."}`
-                : "Add your WhatsApp number so Strike can deliver important email summaries instantly."}
+                ? `Sending short email summaries to ${userSettings?.whatsapp_destination}. Multiple emails arriving within 30 seconds are neatly combined together.`
+                : "Add your WhatsApp number so Strike can deliver short summaries of important emails to your phone."}
             </p>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => onNavigate("settings")}
-              style={{ alignSelf: "flex-start", padding: "7px 12px", borderRadius: 8, fontSize: "0.8rem", fontWeight: 600 }}
-            >
-              {hasWhatsApp ? "Manage WhatsApp" : "Set Up WhatsApp"}
-            </button>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => onNavigate("settings")}
+                style={{ padding: "7px 12px", borderRadius: 8, fontSize: "0.8rem", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5 }}
+              >
+                <Settings2 size={13} />
+                <span>{hasWhatsApp ? "WhatsApp Settings" : "Add WhatsApp Number"}</span>
+              </button>
+              {hasWhatsApp && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => onNavigate("digests")}
+                  style={{ padding: "7px 12px", borderRadius: 8, fontSize: "0.8rem", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5 }}
+                >
+                  <FileText size={13} />
+                  <span>Send Summary</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="cli-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <h2 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
-              <ShieldCheck size={16} /> Quick Controls
-            </h2>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: "0.98rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
+                <ShieldCheck size={16} /> Quick Switches
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigate("settings")}
+                style={{ border: 0, background: "transparent", color: "var(--brand-plum)", fontSize: "0.76rem", fontWeight: 650, padding: 0, cursor: "pointer" }}
+              >
+                All Settings →
+              </button>
+            </div>
 
             {(
               [
                 {
-                  key: "use_ai" as const,
-                  label: "Smart Summaries",
-                  sub: "Create crisp summaries & to-dos for important emails",
-                  value: controls.use_ai,
-                },
-                {
                   key: "send_whatsapp" as const,
                   label: "WhatsApp Alerts",
-                  sub: "Deliver important updates straight to WhatsApp",
+                  sub: "Send important email summaries straight to your WhatsApp",
                   value: controls.send_whatsapp,
                 },
                 {
+                  key: "use_ai" as const,
+                  label: "Short Email Summaries",
+                  sub: "Turn long emails into clear 2–3 line summaries",
+                  value: controls.use_ai,
+                },
+                {
                   key: "filter_unwanted" as const,
-                  label: "Auto-Hide Spam & Promos",
-                  sub: "Skip newsletters & promos automatically for free",
+                  label: "Skip Spam & Promotions",
+                  sub: "Ignore newsletters, ads & promos automatically for free",
                   value: controls.filter_unwanted,
                 },
               ]
@@ -554,6 +625,43 @@ export function HomeStatusTab({
                 </button>
               </div>
             ))}
+
+            {/* Direct Home Access: Include To-Do List on WhatsApp */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "var(--surface-muted)",
+              }}
+            >
+              <div>
+                <strong style={{ display: "flex", alignItems: "center", gap: 5, fontSize: "0.85rem", color: "var(--ink)" }}>
+                  <ListChecks size={14} style={{ color: "var(--brand-plum)" }} />
+                  <span>Include To-Do List on WhatsApp</span>
+                </strong>
+                <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
+                  {includeActionItems
+                    ? "On — bulleted tasks are attached below your summary"
+                    : "Off — keeps WhatsApp messages short (summary only)"}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                disabled={savingActionToggle}
+                aria-checked={includeActionItems}
+                aria-label="Include To-Do List on WhatsApp"
+                data-on={String(includeActionItems)}
+                className="cli-switch"
+                onClick={() => void toggle_action_items_on_home()}
+              >
+                <span className="cli-switch-dot" />
+              </button>
+            </div>
           </div>
         </div>
       </section>

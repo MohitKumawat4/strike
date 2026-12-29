@@ -195,27 +195,156 @@ export async function sendWhatsAppTemplate(
 }
 
 /**
- * Sends rich formatted text message with action options.
+ * Reads Super Admin's global out-of-window template policy from `audit_logs`.
+ * Defaults strictly to `false` (OFF) during the 7-day free trial phase so Strike
+ * never incurs per-email Utility template charges when a user's 24h window is closed.
+ */
+export async function get_unlimited_template_delivery_policy(db: SupabaseClient): Promise<boolean> {
+  try {
+    const { data } = await db
+      .from('audit_logs')
+      .select('metadata')
+      .eq('action', 'WHATSAPP_DELIVERY_POLICY_UPDATED')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const meta = (data?.metadata || {}) as Record<string, unknown>;
+    return meta.unlimited_template_delivery === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sends a native Meta Graph API Interactive message (Reply Buttons or List Drawer)
+ * inside an open 24-hour window at ₹0 cost with ZERO images (preventing phone gallery spam).
+ * Automatically falls back to plain text via sendWhatsAppMessage if direct Meta Graph
+ * credentials are absent or if an interactive formatting constraint is hit.
+ */
+export async function send_meta_interactive_message(
+  recipientPhone: string,
+  interactivePayload: Record<string, unknown>,
+  fallbackBodyText: string,
+  logCtx?: OutboundLogContext
+) {
+  await assertDeliveryEnabled(logCtx?.user_id);
+  const cleanPhone = recipientPhone.replace(/[\s+-]/g, '');
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+
+  if (token && phoneNumberId) {
+    try {
+      const response = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: cleanPhone,
+          type: 'interactive',
+          interactive: interactivePayload,
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+
+      if (response.ok) {
+        return await response.json();
+      }
+
+      const errText = await response.text();
+      // If Meta rejected specifically due to 24h window closed (131047), surface it cleanly
+      if (errText.includes('131047')) {
+        throw new WhatsAppHttpError(response.status, `Meta 24h window closed: ${errText}`, '131047');
+      }
+      console.warn('Meta interactive message fallback to text:', response.status, errText);
+    } catch (err) {
+      if (err instanceof WhatsAppHttpError && err.metaCode === '131047') {
+        throw err;
+      }
+      console.warn('Direct Meta interactive send failed, falling back to plain text:', err);
+    }
+  }
+
+  return sendWhatsAppMessage(recipientPhone, 'text', { body: fallbackBodyText }, logCtx);
+}
+
+/**
+ * Sends a zero-image native WhatsApp Interactive Reply Buttons message (up to 3 buttons).
+ * Tapping any button sends an inbound webhook to Strike and silently refreshes the 24h window.
  */
 export async function sendWhatsAppInteractiveButtons(
   recipientPhone: string,
   bodyText: string,
   buttons: Array<{ id: string; title: string }>,
-  _headerText?: string,
-  _footerText?: string,
+  headerText?: string,
+  footerText?: string,
   _imageUrl?: string,
   logCtx?: OutboundLogContext
 ) {
-  // Append quick options to bodyText for rich text delivery via the Cloud Function
-  const optionsText = buttons.map((b, i) => `👉 *[${i + 1}]* ${b.title}`).join('\n');
-  const fullText = `${bodyText}\n\n${optionsText}`;
+  const safeButtons = buttons.slice(0, 3).map((b, idx) => ({
+    type: 'reply',
+    reply: {
+      id: String(b.id || `btn_${idx}`).slice(0, 200),
+      // Meta strictly caps interactive reply button titles at 20 characters
+      title: String(b.title || 'Select').trim().slice(0, 20),
+    },
+  }));
 
-  return sendWhatsAppMessage(
-    recipientPhone,
-    'text',
-    { body: fullText },
-    logCtx
-  );
+  if (safeButtons.length === 0) {
+    return sendWhatsAppMessage(recipientPhone, 'text', { body: bodyText }, logCtx);
+  }
+
+  const interactivePayload: Record<string, unknown> = {
+    type: 'button',
+    ...(headerText ? { header: { type: 'text', text: headerText.slice(0, 60) } } : {}),
+    body: { text: bodyText.slice(0, 1024) },
+    ...(footerText ? { footer: { text: footerText.slice(0, 60) } } : {}),
+    action: { buttons: safeButtons },
+  };
+
+  return send_meta_interactive_message(recipientPhone, interactivePayload, bodyText, logCtx);
+}
+
+/**
+ * Sends a zero-image native WhatsApp Interactive List Drawer message (2 to 10 items).
+ * Ideal for batched multi-email alerts and multi-day digests: zero gallery images, ₹0 in-window cost.
+ */
+export async function send_whatsapp_interactive_list(
+  recipientPhone: string,
+  bodyText: string,
+  buttonLabel: string,
+  rows: Array<{ id: string; title: string; description?: string }>,
+  logCtx?: OutboundLogContext
+) {
+  const safeRows = rows.slice(0, 10).map((r, idx) => ({
+    id: String(r.id || `row_${idx}`).slice(0, 200),
+    // Meta caps list row title at 24 chars and description at 72 chars
+    title: String(r.title || `Email #${idx + 1}`).trim().slice(0, 24),
+    ...(r.description ? { description: String(r.description).trim().slice(0, 72) } : {}),
+  }));
+
+  if (safeRows.length === 0) {
+    return sendWhatsAppMessage(recipientPhone, 'text', { body: bodyText }, logCtx);
+  }
+
+  const interactivePayload: Record<string, unknown> = {
+    type: 'list',
+    body: { text: bodyText.slice(0, 1024) },
+    action: {
+      button: String(buttonLabel || 'Expand Email').trim().slice(0, 20),
+      sections: [
+        {
+          title: 'Tap to read full brief',
+          rows: safeRows,
+        },
+      ],
+    },
+  };
+
+  return send_meta_interactive_message(recipientPhone, interactivePayload, bodyText, logCtx);
 }
 
 /**
@@ -241,6 +370,11 @@ export interface StrikeEmailAlertParams {
   gmailLabels?: string[];
   includeActionItems?: boolean;
   includeGmailLabels?: boolean;
+  fullBodyLength?: number;
+  batch_started_at?: string;
+  deliver_after?: string;
+  bypass_hold?: boolean;
+  delivery_mode?: string;
 }
 
 /**
@@ -317,25 +451,39 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
     `*Subject:* ${cleanSubject}`,
   ].filter(Boolean);
 
-  const sections: string[] = [
-    headerBadge,
-    metaLines.join('\n'),
-    `*Summary:*\n${cleanSummary}`,
-  ];
-
-  // Action items are opt-in (OFF by default) so WhatsApp alerts stay short unless the user enables them
-  const validActionItems = (params.actionItems || [])
+  // Sanitize optional action items list so they can either be appended or trigger the Expand button
+  const valid_action_items = (params.actionItems || [])
     .map((item) => {
-      const cleanAction = sanitize_plain_text(decodeHtmlEntities(item.action || ''), { strip_markdown: true }).replace(/\n+/g, ' ').trim();
-      if (!cleanAction) return '';
-      const rawDue = item.deadline ? sanitize_plain_text(decodeHtmlEntities(item.deadline), { strip_markdown: true }).replace(/\n+/g, ' ').trim() : '';
-      const cleanDue = rawDue && rawDue.toLowerCase() !== 'none' ? ` _(Due: ${rawDue})_` : '';
-      return `• ${cleanAction}${cleanDue}`;
+      const clean_action = sanitize_plain_text(item.action || '', { strip_markdown: true }).replace(/\n+/g, ' ').trim();
+      if (!clean_action) return '';
+      const clean_deadline = item.deadline
+        ? sanitize_plain_text(item.deadline, { strip_markdown: true }).replace(/\n+/g, ' ').trim()
+        : '';
+      return clean_deadline ? `• ${clean_action} _(Due: ${clean_deadline})_` : `• ${clean_action}`;
     })
     .filter(Boolean);
 
-  if (params.includeActionItems === true && validActionItems.length > 0) {
-    sections.push(`*Action Items:*\n${validActionItems.join('\n')}`);
+  // Check whether this is a long email or carries hidden action items that benefit from a 1-tap "Expand Summary" button
+  const isLongOrExpandable =
+    !params.rawPreviewText &&
+    Boolean(params.emailMessageId) &&
+    (cleanSummary.length > 220 ||
+      (params.fullBodyLength ?? 0) > 450 ||
+      (params.includeActionItems !== true && valid_action_items.length > 0));
+
+  const displaySummary =
+    isLongOrExpandable && cleanSummary.length > 220
+      ? shorten_clean_text(cleanSummary, 215)
+      : cleanSummary;
+
+  const sections: string[] = [
+    headerBadge,
+    metaLines.join('\n'),
+    `*Summary:*\n${displaySummary}`,
+  ];
+
+  if (params.includeActionItems === true && valid_action_items.length > 0) {
+    sections.push(`*Action Items:*\n${valid_action_items.join('\n')}`);
   }
 
   if (params.providerMessageId) {
@@ -351,6 +499,24 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
+  // For long emails inside the free 24h window, attach a zero-image 1-tap "Expand Summary" button
+  // (tapping it delivers the complete summary + to-dos AND silently refreshes the user's 24h window)
+  if (isLongOrExpandable && messageText.length <= 980) {
+    return sendWhatsAppInteractiveButtons(
+      params.recipientPhone,
+      messageText,
+      [{ id: `expand_${params.emailMessageId}`, title: 'Expand Summary' }],
+      undefined,
+      undefined,
+      undefined,
+      {
+        user_id: params.userId,
+        text_body_override: messageText,
+        extra: { message_id: params.emailMessageId },
+      }
+    );
+  }
+
   return sendWhatsAppMessage(
     params.recipientPhone,
     'text',
@@ -360,6 +526,112 @@ export async function sendStrikeEmailAlert(params: StrikeEmailAlertParams) {
       text_body_override: messageText,
       extra: { message_id: params.emailMessageId },
     }
+  );
+}
+
+/**
+ * Combines 2+ emails held during the 30-second (max 2-min) debounce window into ONE
+ * zero-image WhatsApp summary digest with 1-tap Expand controls (₹0 inside 24h window,
+ * or 1 single low-cost Utility template if outside 24h window when unlimited templates are ON).
+ */
+export async function send_strike_batched_digest(
+  items: StrikeEmailAlertParams[],
+  options: { isWindowClosed: boolean; userId?: string }
+) {
+  if (items.length === 0) {
+    throw new Error('Cannot send empty batched digest.');
+  }
+  if (items.length === 1) {
+    return sendStrikeEmailAlert({ ...items[0], isWindowClosed: options.isWindowClosed });
+  }
+
+  const recipientPhone = items[0].recipientPhone;
+
+  // Out-of-window fallback: send 1 single low-cost Utility template covering the whole batch
+  if (options.isWindowClosed) {
+    const { formatTemplateComponents, WHATSAPP_TEMPLATES } = await import('./templates');
+    const template = WHATSAPP_TEMPLATES.URGENT_EMAIL_ALERT;
+    const sendersPreview = items
+      .slice(0, 2)
+      .map((it) => format_compact_sender(it.sender) || 'Sender')
+      .join(', ');
+    const senderLabel = items.length > 2 ? `${sendersPreview} +${items.length - 2}` : sendersPreview;
+    const subjectLabel = `${items.length} new important emails`;
+    const topGist = items
+      .slice(0, 2)
+      .map((it, idx) => `${idx + 1}) ${sanitize_plain_text(it.subject || '', { strip_markdown: true }).replace(/\n+/g, ' ').trim()}`)
+      .join(' · ');
+
+    const components = formatTemplateComponents(template, [
+      senderLabel.slice(0, 50),
+      subjectLabel.slice(0, 50),
+      (topGist || 'Tap below to view your email summaries.').slice(0, 150),
+    ]);
+
+    return sendWhatsAppTemplate(recipientPhone, template.name, template.language, components, {
+      user_id: options.userId,
+    });
+  }
+
+  // Inside free 24-hour window: build 1 clean zero-image digest + native Expand selector
+  const cardBlocks: string[] = [`📬 *${items.length} New Email Summaries*`];
+  const listRows: Array<{ id: string; title: string; description: string }> = [];
+
+  for (const [idx, it] of items.slice(0, 10).entries()) {
+    const cleanSender = format_compact_sender(it.sender) || 'Unknown';
+    const cleanSubject = shorten_clean_text(
+      sanitize_plain_text(it.subject || '(No Subject)', { strip_markdown: true }).replace(/\n+/g, ' '),
+      85
+    );
+    const cleanInbox = it.mailboxEmail ? ` · ${it.mailboxEmail}` : '';
+    const timeLabel = format_email_timestamp(it.receivedAt, it.timezone || 'Asia/Kolkata');
+    const shortGist = shorten_clean_text(
+      sanitize_plain_text(it.summaryText || '', { strip_markdown: true })
+        .replace(/^(Executive\s+summary|Summary|Brief):\s*/i, '')
+        .replace(/\n+/g, ' ')
+        .trim(),
+      115
+    );
+
+    cardBlocks.push(
+      `*${idx + 1}. ${cleanSubject}*\nFrom: ${cleanSender}${cleanInbox}${timeLabel ? `\nReceived: ${timeLabel}` : ''}\n${shortGist}`
+    );
+
+    listRows.push({
+      id: `expand_${it.emailMessageId}`,
+      title: `${idx + 1}. ${cleanSubject}`.slice(0, 24),
+      description: `${cleanSender} — Tap for full summary`.slice(0, 72),
+    });
+  }
+
+  let bodyText = cardBlocks.join('\n\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // Meta caps interactive message body at 1,024 chars
+  if (bodyText.length > 980) {
+    bodyText = shorten_clean_text(bodyText, 975);
+  }
+
+  // 2–3 emails: 1-tap reply buttons right below message; 4–10 emails: sleek list drawer
+  if (items.length <= 3) {
+    return sendWhatsAppInteractiveButtons(
+      recipientPhone,
+      bodyText,
+      items.map((it, idx) => ({
+        id: `expand_${it.emailMessageId}`,
+        title: `Expand #${idx + 1}`,
+      })),
+      undefined,
+      undefined,
+      undefined,
+      { user_id: options.userId, text_body_override: bodyText }
+    );
+  }
+
+  return send_whatsapp_interactive_list(
+    recipientPhone,
+    bodyText,
+    'Expand Any Email',
+    listRows,
+    { user_id: options.userId, text_body_override: bodyText }
   );
 }
 

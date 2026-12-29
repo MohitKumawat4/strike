@@ -139,7 +139,6 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
   };
 
   const fullPhone = phoneNumber.trim() ? `${countryCode}${phoneNumber.trim().replace(/\D/g, "")}` : "";
-  const isWindowOpen = userSettings?.window_status === "OPEN";
 
   function addVip() {
     const val = vipInput.trim().toLowerCase().replace(/^@/, "");
@@ -330,10 +329,10 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: "1.45rem", fontWeight: 750, letterSpacing: "-0.02em", color: "var(--ink)" }}>
-            WhatsApp &amp; Smart Rules
+            Settings
           </h1>
           <p style={{ margin: "3px 0 0", fontSize: "0.86rem", color: "var(--muted)" }}>
-            Customize how Strike summarizes your emails, when it alerts you on WhatsApp, and who matters most.
+            Manage your WhatsApp number, message format, quiet hours, and important contacts in one familiar place.
           </p>
         </div>
         <button
@@ -393,11 +392,11 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
                   fontWeight: 700,
                   padding: "3px 10px",
                   borderRadius: 999,
-                  background: savedDestination && isWindowOpen ? "var(--tint-rose-bg)" : "var(--tint-peach-bg)",
-                  color: savedDestination && isWindowOpen ? "var(--success)" : "var(--warning)",
+                  background: savedDestination ? "var(--tint-rose-bg)" : "var(--tint-peach-bg)",
+                  color: savedDestination ? "var(--success)" : "var(--warning)",
                 }}
               >
-                {!savedDestination ? "Not Connected" : isWindowOpen ? "24h Window Open" : "Reply on WhatsApp to Activate"}
+                {savedDestination ? "Connected" : "Not Connected"}
               </span>
             </div>
 
@@ -440,11 +439,11 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
             </div>
           </section>
 
-          {/* 2. Master Feature Switches */}
+          {/* 2. Main Switches */}
           <section className="wr-card">
             <div>
               <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
-                <ShieldCheck size={16} /> Smart Automation Switches
+                <ShieldCheck size={16} /> Main Switches
               </h2>
               <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
                 Turn any feature on or off anytime — changes apply immediately to new emails.
@@ -454,21 +453,21 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
             {(
               [
                 {
-                  key: "use_ai" as const,
-                  label: "Smart Summaries",
-                  sub: "Automatically read important emails and write crisp summaries & action items.",
-                  val: controls.use_ai,
-                },
-                {
                   key: "send_whatsapp" as const,
                   label: "WhatsApp Alerts",
-                  sub: "Deliver important updates straight to your WhatsApp chat.",
+                  sub: "Send important email summaries straight to your WhatsApp chat.",
                   val: controls.send_whatsapp,
                 },
                 {
+                  key: "use_ai" as const,
+                  label: "Short Email Summaries",
+                  sub: "Turn long emails into clear, easy-to-read summaries automatically.",
+                  val: controls.use_ai,
+                },
+                {
                   key: "filter_unwanted" as const,
-                  label: "Auto-Hide Spam & Promotions",
-                  sub: "Skip marketing newsletters and bulk promos for free so they never count in your limit.",
+                  label: "Skip Spam & Promotions",
+                  sub: "Ignore marketing newsletters, ads, and junk mail for free so they never count toward your limit.",
                   val: controls.filter_unwanted,
                 },
               ]
@@ -512,14 +511,14 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
             ))}
           </section>
 
-          {/* 3. Alert Style & Sensitivity */}
+          {/* 3. WhatsApp Message Format */}
           <section className="wr-card">
             <div>
               <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
-                <Sliders size={16} /> Alert Style &amp; Sensitivity
+                <Sliders size={16} /> WhatsApp Message Format
               </h2>
               <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
-                Choose how detailed your summaries are and which emails trigger a ping.
+                Choose how short your summaries are, whether to attach a to-do list, and which emails notify you.
               </p>
             </div>
 
@@ -528,8 +527,8 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
               <div style={{ display: "flex", gap: 8 }}>
                 {(
                   [
-                    ["brief", "Brief (1 line)"],
-                    ["standard", "Standard (2–3 lines)"],
+                    ["brief", "Short (1 line)"],
+                    ["standard", "Normal (2–3 lines)"],
                     ["detailed", "Detailed"],
                   ] as const
                 ).map(([k, lbl]) => (
@@ -541,12 +540,12 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
             </div>
 
             <div>
-              <div style={{ fontSize: "0.8rem", fontWeight: 650, color: "var(--ink)", marginBottom: 7 }}>Alert Sensitivity</div>
+              <div style={{ fontSize: "0.8rem", fontWeight: 650, color: "var(--ink)", marginBottom: 7 }}>Which Emails Reach WhatsApp</div>
               <div style={{ display: "flex", gap: 8 }}>
                 {(
                   [
-                    [0.45, "More Alerts"],
-                    [0.65, "Balanced (Recommended)"],
+                    [0.45, "All Except Junk"],
+                    [0.65, "Important (Default)"],
                     [0.82, "Urgent Only"],
                   ] as Array<[number, string]>
                 ).map(([val, lbl]) => {
@@ -573,17 +572,17 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
             >
               <div>
                 <strong style={{ display: "block", fontSize: "0.86rem", color: "var(--ink)" }}>
-                  Include Action Items on WhatsApp
+                  Include To-Do List on WhatsApp
                 </strong>
                 <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
-                  Off by default for shorter, summary-only alerts. Turn on to append extracted to-dos below the summary (they are always saved on your dashboard).
+                  Off by default to keep messages short. Turn on to attach a bulleted task list below the summary (long emails also include an Expand button in WhatsApp).
                 </span>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={includeActionItems}
-                aria-label="Include Action Items on WhatsApp"
+                aria-label="Include To-Do List on WhatsApp"
                 data-on={String(includeActionItems)}
                 className="wr-switch"
                 onClick={() => setIncludeActionItems((prev) => !prev)}
@@ -634,14 +633,14 @@ export function SettingsTab({ email, userSettings, onUpdateUserSettings }: Setti
             )}
           </section>
 
-          {/* 5. VIP Senders, Ignored Words & Personal Guidance */}
+          {/* 5. Important Contacts & Blocked Words */}
           <section className="wr-card">
             <div>
               <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--ink)", display: "inline-flex", alignItems: "center", gap: 7 }}>
-                <Sparkles size={16} /> VIP Senders &amp; Ignored Words
+                <Sparkles size={16} /> Important Contacts &amp; Blocked Words
               </h2>
               <p style={{ margin: "3px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
-                Tell Strike who should always get through and what topics to silently skip.
+                Choose contacts whose emails should always notify you and words to always ignore.
               </p>
             </div>
 

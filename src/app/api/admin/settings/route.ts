@@ -83,3 +83,39 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ entry: data });
 }
+
+const whatsappPolicySchema = z.object({
+  unlimited_template_delivery: z.boolean(),
+});
+
+/**
+ * PUT /api/admin/settings — Super Admin Ultra-Sensitive WhatsApp Out-of-Window Template Switch.
+ * Persists policy into `audit_logs` (zero schema migration required, immutable audit trail).
+ */
+export async function PUT(request: Request) {
+  const session = await require_admin_session("super_admin");
+  if ("error" in session) {
+    return NextResponse.json({ error: session.error }, { status: session.status });
+  }
+
+  const parsed = whatsappPolicySchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid WhatsApp delivery policy payload." }, { status: 400 });
+  }
+
+  await record_audit_log({
+    actor_id: session.profile.user_id,
+    actor_email: session.profile.email,
+    actor_role: session.profile.role,
+    action: "WHATSAPP_DELIVERY_POLICY_UPDATED",
+    target_type: "company_settings",
+    target_id: "default",
+    metadata: { unlimited_template_delivery: parsed.data.unlimited_template_delivery },
+    ip_address: get_request_ip(request),
+  });
+
+  return NextResponse.json({
+    ok: true,
+    unlimited_template_delivery: parsed.data.unlimited_template_delivery,
+  });
+}

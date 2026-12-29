@@ -152,11 +152,12 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [x] **CODE-2** Enforce `quiet_hours` (`enabled`, `start`, `end`, `briefing_time`) via shared `src/shared/credits.ts` helpers in `outbox.ts` (loop-safe deferral) and `/api/cron/daily-briefing`
 - [x] **CODE-3** Enforce `max_mailboxes` limit server-side in `src/app/api/auth/google/route.ts` and `callback/route.ts` (allowing reconnect of existing mailboxes)
 - [x] **CODE-4** Enforce unified 150-email trial cutoff in `delivery.checkpoint.ts` (halts regular alerts cleanly once trial expires or allowance is exhausted)
-- [ ] **CODE-5** *(Pre-distribution check)* Set up free 2–5 min worker ping on **cron-job.org** (no card needed) → `POST https://strike.mohitkumawat.in/api/cron/worker` with `Authorization: Bearer <CRON_SECRET>` (for Quiet Hours flush & retries; real-time emails already work via Pub/Sub `after()`)
+- [ ] **CODE-5** *(Pre-distribution check)* Set up free 2–5 min worker ping on **cron-job.org** (no card needed) → `GET https://strike.mohitkumawat.in/api/cron/worker` with `Authorization: Bearer <CRON_SECRET>` (for Quiet Hours flush & retries; real-time emails already work via Pub/Sub `after()`)
 - [x] **CODE-6** Enforce `company_settings.maintenance_mode` on client dashboard (`dashboard-view.tsx`) and `/api/v1/emails` while keeping `/admin` accessible
 - [x] **CODE-7** Surface real aggregated **Mini App `"Notify Me"` vote counts** inside the Admin Console (`overview/route.ts` + Overview tab)
 - [x] **CODE-8** Verified `/api/v1/visitors/track` fires cleanly via `TopNoticeStrip` on `/`, `/pricing`, and `/dashboard` with matching `visitor_track_schema`
 - [ ] **CODE-9** Audited 8 confirmed-unused legacy V1 tab files (`analytics-tab.tsx`, `error-logs-tab.tsx`, `inbox-view.ts`, `inbox-workspace.module.css`, `inbox-workspace.tsx`, `messages-tab.tsx`, `pipeline-controls.tsx`, `processing-tab.tsx`) — ready to delete on your confirmation
+- [ ] **CODE-10** *(Pre-launch)* Add multi-provider mailbox connection support for **Outlook / Microsoft 365** (Microsoft Graph OAuth) and **Hostinger, Zoho, and Yahoo Mail** (generic IMAP connector with encrypted app passwords + provider picker in Connected Mailboxes tab)
 
 ---
 
@@ -169,4 +170,4 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [ ] **GROW-5** Start **React Native (Google Play Store)** app reusing `src/shared/`
 - [ ] **GROW-6** Final E2E QA on `feat/v2-admin-pricing` and merge into `main`
 
-*Last Updated: 2026-12-23 | Branch: `main` — Production Launch Checklist Active*
+*Last Updated: 2026-12-27 | Branch: `main` — Production Launch Checklist Active*
