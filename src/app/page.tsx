@@ -10,11 +10,27 @@ const geist = localFont({
 
 export const metadata: Metadata = {
   title: "Strike — Stay in the loop. Out of the inbox.",
-  description: "Your inbox, distilled. Strike finds the emails that matter and turns them into clear, actionable text and voice briefs, delivered to WhatsApp.",
+  description: "Your inbox, distilled. Strike finds the emails that matter and turns them into clear, actionable briefs, delivered straight to WhatsApp.",
   openGraph: {
     title: "Strike — Stay in the loop. Out of the inbox.",
     description: "Less noise. Clear priorities. Email intelligence that gives your attention back.",
+    url: "https://strike.mohitkumawat.in",
+    siteName: "Strike",
     type: "website",
+    images: [
+      {
+        url: "/brand-lockup.png?v=2",
+        width: 1200,
+        height: 630,
+        alt: "Strike — Your inbox, distilled. Important emails summarized and delivered straight to WhatsApp.",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Strike — Stay in the loop. Out of the inbox.",
+    description: "Less noise. Clear priorities. Email intelligence that gives your attention back.",
+    images: ["/brand-lockup.png?v=2"],
   },
 };
 

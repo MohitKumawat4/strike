@@ -134,7 +134,7 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [x] **GGL-3** Add live subdomain redirect URI & `mohitkumawat.in` authorized domain in **Google Cloud Console → OAuth Consent Screen & Credentials**
 - [x] **GGL-4** Switch OAuth Consent Screen Publishing Status from **Testing → In Production** (Branding verified & published)
 - [x] **GGL-5** Recorded 2m 27s Unlisted YouTube demo video (`https://youtu.be/YaRHtBtqmSw`) showing OAuth consent screen, `gmail.readonly` scope, live sync, and live Strike summaries — submitted in Google Auth Platform Verification Centre
-- [ ] **GGL-6** *(Submitted — In Review)* Awaiting Google Trust & Safety response on `mohitkumawatwork@gmail.com` & complete **CASA Tier 2 Security Assessment** when prompted
+- [ ] **GGL-6** *(6/6 Google Checks PASSED Dec 28, 2026 — CASA AL1 Required)* Complete **ADA-CASA AL1** security assessment via TAC Security (or authorized lab) by **Mar 28, 2027** and reply to Google's verification email with the Letter of Validation (LoV)
 - [x] **GGL-7** Pointed **Google Cloud Pub/Sub push subscription** (`strike-gmail-push-sub-v2`) to `https://strike.mohitkumawat.in/api/webhooks/google-pubsub` with OIDC auth (`strike-pubsub-push@gen-lang-client-0981703718.iam.gserviceaccount.com`) and pushed `GOOGLE_PUBSUB_AUDIENCE` + `GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL` to Vercel
 
 #### 5. Meta WhatsApp Business API Production Readiness
@@ -152,7 +152,7 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [x] **CODE-2** Enforce `quiet_hours` (`enabled`, `start`, `end`, `briefing_time`) via shared `src/shared/credits.ts` helpers in `outbox.ts` (loop-safe deferral) and `/api/cron/daily-briefing`
 - [x] **CODE-3** Enforce `max_mailboxes` limit server-side in `src/app/api/auth/google/route.ts` and `callback/route.ts` (allowing reconnect of existing mailboxes)
 - [x] **CODE-4** Enforce unified 150-email trial cutoff in `delivery.checkpoint.ts` (halts regular alerts cleanly once trial expires or allowance is exhausted)
-- [ ] **CODE-5** *(Pre-distribution check)* Set up free 2–5 min worker ping on **cron-job.org** (no card needed) → `GET https://strike.mohitkumawat.in/api/cron/worker` with `Authorization: Bearer <CRON_SECRET>` (for Quiet Hours flush & retries; real-time emails already work via Pub/Sub `after()`)
+- [x] **CODE-5** Set up free 2-min worker ping on **cron-job.org** → `GET https://strike.mohitkumawat.in/api/cron/worker` with `Authorization: Bearer <CRON_SECRET>` (`HTTP 200 OK` verified; syncs Hostinger/Zoho/Yahoo/Outlook/Company mailboxes 24/7 + Quiet Hours flush & retries)
 - [x] **CODE-6** Enforce `company_settings.maintenance_mode` on client dashboard (`dashboard-view.tsx`) and `/api/v1/emails` while keeping `/admin` accessible
 - [x] **CODE-7** Surface real aggregated **Mini App `"Notify Me"` vote counts** inside the Admin Console (`overview/route.ts` + Overview tab)
 - [x] **CODE-8** Verified `/api/v1/visitors/track` fires cleanly via `TopNoticeStrip` on `/`, `/pricing`, and `/dashboard` with matching `visitor_track_schema`
