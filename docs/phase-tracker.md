@@ -169,5 +169,46 @@ Track every remaining technical, infrastructure, and verification gap required t
 - [ ] **GROW-4** Add remaining mobile `/api/v1/emails/[id]`, `/api/v1/settings`, and `/api/v1/accounts` endpoints
 - [ ] **GROW-5** Start **React Native (Google Play Store)** app reusing `src/shared/`
 - [ ] **GROW-6** Final E2E QA on `feat/v2-admin-pricing` and merge into `main`
+- [ ] **GROW-7 (Pre-Launch / Parked Side Project)** Build **Standalone WhatsApp + Sticky Web Inbox AI Assistant** *(full architectural spec archived below for later implementation)*
 
-*Last Updated: 2026-12-27 | Branch: `main` — Production Launch Checklist Active*
+---
+
+## Parked Pre-Launch Side Project Blueprint — Standalone WhatsApp + Sticky Web Inbox AI Assistant
+
+> **Status:** Parked for pre-launch / next milestone (all architectural decisions, cost math, guardrails, and cross-channel RAG design preserved below).
+
+### 1. Product Behavior & UX Rules
+- **Silent 24-Hour Session Refresh on `"Hi"` (Zero 5-Email Dump):**
+  - Inbound `"Hi"` / `"Hello"` refreshes `window_expires_at` silently in the database (never exposing the concept of a 24h window to the user) and responds in **0 AI tokens** with a friendly 2-line prompt (*"Hi! Your inbox is connected. Ask me for emails by time, sender, or topic — e.g. 'Emails from yesterday around 2 PM' or 'Any bank updates this week?'"*).
+- **Free 1-Tap `Expand Summary` Preserved:**
+  - Every long email (`summary > 220` chars, `body > 450` chars, or hidden action items) continues attaching the free (`₹0`) native Meta interactive `Expand Summary` button inside active sessions, naturally extending the 24h session whenever tapped.
+- **Natural-Language Inbox Queries:**
+  - Users can ask time-, sender-, mailbox-, or task-based questions on WhatsApp or via the bottom-right sticky Web Assistant (e.g., *"Can I have mails from yesterday at 2 PM?"*, *"Did Amit send any files on my Company mailbox?"*, *"What to-dos are due today?"*).
+
+### 2. Standalone Portable Architecture (Hexagonal Ports & Adapters)
+- Isolate inside a self-contained folder (e.g., `src/packages/inbox-agent/`) with **zero** direct Next.js, Supabase, or Meta imports so it can be copied into any future SaaS/CRM project:
+  - `MailStoreAdapter` — executes validated structured temporal/sender/mailbox queries & optional `pgvector` similarity search with hard `user_id` scoping.
+  - `AiModelAdapter` — wraps structured JSON LLM calls (SoftMorphic Bedrock `claude-haiku-5-5` in Strike).
+  - `SessionMemoryAdapter` — reads/writes recent turns + `referenced_message_ids` keyed by `user_id` across `channel: "whatsapp" | "web"`.
+  - `RateLimitAdapter` — enforces per-user daily caps and per-message cooldowns before any LLM call.
+- A thin Strike bridge adapter connects those ports to Supabase PostgreSQL, Bedrock, Meta WhatsApp Webhook (`after()` + `wamid` deduplication), and the bottom-right sticky Web Dashboard chat widget.
+
+### 3. Hybrid Retrieval (Why Structured SQL + Optional `pgvector` RAG)
+- **Primary (~85% of inbox queries) — Structured Temporal/Metadata Tool-Calling (`₹0` DB cost):**
+  - Pass 1 receives the user's wall-clock `Asia/Kolkata` timestamp + weekday calendar and emits a Zod-validated filter (`{ from_iso, to_iso, sender, mailbox_id, category, has_todos, keyword }`) queried directly against `email_messages` + `summaries`.
+- **Secondary (~15% fuzzy memory + App Help Desk) — Supabase `pgvector` Semantic RAG (`₹0` infra cost):**
+  - Embeds concise `subject + sender + summary_text` vectors in PostgreSQL `pgvector` for conceptual recall (*"What did that vendor quote us for hosting?"*) plus Strike product documentation for the Web sticky Help Desk (*"How do I mute a mailbox?"*).
+- **Shared Cross-Channel Memory (`WhatsApp ↔ Web Sticky Button`):**
+  - Unified `assistant_messages` table keyed by `user_id` (`channel`, `role`, `content`, `referenced_message_ids`) lets a user start a query on WhatsApp and continue follow-ups (*"Open the second one"*) seamlessly inside the Strike Web Dashboard's bottom-right assistant.
+
+### 4. Anti-Abuse & Strict "Mail-Only" Domain Firewall
+1. **Layer 0 (0-Token Pre-Gate):** `350`-char input cap, `4s` cooldown, daily quota check (e.g., `8` queries/day during 7-day trial), and instant regex answers for `"hi"` / `"help"`.
+2. **Layer 1 (Pass 1 Scope Classifier):** Classifies strictly into `email_query` | `strike_app_help` | `off_topic`. General chat (*"What is the time today?"*, coding, jokes, prompt overrides) halts at Pass 1 (`~₹0.011`) with a polite mail-only refusal.
+3. **Layer 2 (Read-Only & Prompt-Injection Isolation):** Never generates raw SQL; wraps retrieved email bodies in `<untrusted_email_content>` delimiters; enforces `.eq("user_id", authUserId)` in adapter code.
+
+### 5. Verified Unit Economics (SoftMorphic Bedrock `claude-haiku-5-5`)
+- Rates: `$0.10 / 1M` input, `$0.50 / 1M` output (`₹92.95 / $1`); WhatsApp reply inside user-initiated session = **`₹0.00`**.
+- Full 2-pass email query (`~2,200` in + `~320` out tokens) = **`$0.00038` (`~₹0.035` / 3.5 paise per reply; ~28 replies per ₹1)**.
+- Worst-case 7-day trial user (`8` queries/day × 7 days = 56 replies) = **`~₹1.96` total**; active monthly user (`300` replies/mo) = **`~₹10.60 / month`**.
+
+*Last Updated: 2026-12-29 | Branch: `main` — Production Launch Checklist Active*

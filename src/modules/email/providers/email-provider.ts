@@ -14,6 +14,7 @@
  *     via encryptToken() before touching PostgreSQL.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
+import { promises as dns } from "node:dns";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -488,8 +489,179 @@ export function parse_encrypted_imap_credentials(encrypted: string): ImapStoredC
   return parsed;
 }
 
-/** Translates low-level socket/IMAP errors into clear, actionable everyday English. */
-function humanize_imap_error(err: unknown, preset: ImapPresetKey): string {
+/**
+ * Auto-discovers a domain's real incoming mail servers from public DNS MX records
+ * so users never have to know or type server hostnames or ports.
+ */
+export async function discover_mail_hosts_from_dns(domain: string): Promise<{
+  detectedPreset: ImapPresetKey | null;
+  oauthProviderHint: "google" | "microsoft" | null;
+  hosts: string[];
+}> {
+  const cleanDomain = domain.trim().toLowerCase();
+  if (!cleanDomain) {
+    return { detectedPreset: null, oauthProviderHint: null, hosts: [] };
+  }
+
+  // Fast-path known consumer/webmail domains before DNS lookup
+  if (/^(yahoo|ymail|rocketmail)\./i.test(cleanDomain) || cleanDomain === "aol.com") {
+    return {
+      detectedPreset: "yahoo",
+      oauthProviderHint: null,
+      hosts: cleanDomain === "aol.com" ? ["imap.aol.com"] : ["imap.mail.yahoo.com"],
+    };
+  }
+  if (/^zoho(mail)?\.(in|com|eu|com\.au)$/i.test(cleanDomain)) {
+    const tld = cleanDomain.replace(/^zoho(mail)?\./i, "");
+    return {
+      detectedPreset: "zoho",
+      oauthProviderHint: null,
+      hosts: [`imap.zoho.${tld}`, `imappro.zoho.${tld}`, "imap.zoho.in", "imap.zoho.com"],
+    };
+  }
+  if (cleanDomain === "gmail.com" || cleanDomain === "googlemail.com") {
+    return { detectedPreset: null, oauthProviderHint: "google", hosts: ["imap.gmail.com"] };
+  }
+  if (/^(outlook|hotmail|live|msn)\./i.test(cleanDomain)) {
+    return { detectedPreset: null, oauthProviderHint: "microsoft", hosts: ["outlook.office365.com"] };
+  }
+  if (cleanDomain === "icloud.com" || cleanDomain === "me.com" || cleanDomain === "mac.com") {
+    return { detectedPreset: "custom", oauthProviderHint: null, hosts: ["imap.mail.me.com"] };
+  }
+
+  let mxExchanges: string[] = [];
+  try {
+    const records = await Promise.race([
+      dns.resolveMx(cleanDomain),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("DNS_TIMEOUT")), 2800)),
+    ]);
+    mxExchanges = [...records]
+      .sort((a, b) => a.priority - b.priority)
+      .map((r) => r.exchange.trim().toLowerCase().replace(/\.$/, ""))
+      .filter(Boolean);
+  } catch {
+    // DNS lookup timed out or domain has no MX; fall back to standard imap.<domain> / mail.<domain>
+  }
+
+  const joined = mxExchanges.join(" ");
+
+  if (/google\.com|googlemail\.com/i.test(joined)) {
+    return {
+      detectedPreset: null,
+      oauthProviderHint: "google",
+      hosts: ["imap.gmail.com"],
+    };
+  }
+  if (/protection\.outlook\.com|mail\.eo\.outlook\.com|office365\.com/i.test(joined)) {
+    return {
+      detectedPreset: null,
+      oauthProviderHint: "microsoft",
+      hosts: ["outlook.office365.com"],
+    };
+  }
+  if (/zoho\.in/i.test(joined)) {
+    return {
+      detectedPreset: "zoho",
+      oauthProviderHint: null,
+      hosts: ["imappro.zoho.in", "imap.zoho.in", "imappro.zoho.com", "imap.zoho.com"],
+    };
+  }
+  if (/zoho\.eu/i.test(joined)) {
+    return {
+      detectedPreset: "zoho",
+      oauthProviderHint: null,
+      hosts: ["imappro.zoho.eu", "imap.zoho.eu", "imappro.zoho.com"],
+    };
+  }
+  if (/zoho\.com\.au/i.test(joined)) {
+    return {
+      detectedPreset: "zoho",
+      oauthProviderHint: null,
+      hosts: ["imappro.zoho.com.au", "imap.zoho.com.au", "imappro.zoho.com"],
+    };
+  }
+  if (/zoho\./i.test(joined)) {
+    return {
+      detectedPreset: "zoho",
+      oauthProviderHint: null,
+      hosts: ["imappro.zoho.com", "imap.zoho.com", "imappro.zoho.in", "imap.zoho.in"],
+    };
+  }
+  if (/hostinger\./i.test(joined)) {
+    return {
+      detectedPreset: "hostinger",
+      oauthProviderHint: null,
+      hosts: ["imap.hostinger.com", "imap.titan.email"],
+    };
+  }
+  if (/titan\.email/i.test(joined)) {
+    return {
+      detectedPreset: "hostinger",
+      oauthProviderHint: null,
+      hosts: ["imap.titan.email", "imap.hostinger.com"],
+    };
+  }
+  if (/secureserver\.net/i.test(joined)) {
+    return {
+      detectedPreset: "godaddy",
+      oauthProviderHint: null,
+      hosts: ["imap.secureserver.net"],
+    };
+  }
+  if (/yahoodns\.net|yahoo\.com/i.test(joined)) {
+    return {
+      detectedPreset: "yahoo",
+      oauthProviderHint: null,
+      hosts: ["imap.mail.yahoo.com"],
+    };
+  }
+  if (/privateemail\.com/i.test(joined)) {
+    return {
+      detectedPreset: "custom",
+      oauthProviderHint: null,
+      hosts: ["mail.privateemail.com"],
+    };
+  }
+  if (/messagingengine\.com/i.test(joined)) {
+    return {
+      detectedPreset: "custom",
+      oauthProviderHint: null,
+      hosts: ["imap.fastmail.com"],
+    };
+  }
+  if (/icloud\.com/i.test(joined)) {
+    return {
+      detectedPreset: "custom",
+      oauthProviderHint: null,
+      hosts: ["imap.mail.me.com"],
+    };
+  }
+  if (/rediffmailpro\.com/i.test(joined)) {
+    return {
+      detectedPreset: "custom",
+      oauthProviderHint: null,
+      hosts: ["imap.rediffmailpro.com"],
+    };
+  }
+
+  // Generic cPanel / Plesk / self-hosted business domain
+  const genericHosts: string[] = [`imap.${cleanDomain}`, `mail.${cleanDomain}`];
+  for (const mx of mxExchanges.slice(0, 2)) {
+    if (!genericHosts.includes(mx)) genericHosts.push(mx);
+  }
+  return {
+    detectedPreset: "custom",
+    oauthProviderHint: null,
+    hosts: genericHosts,
+  };
+}
+
+/** Translates low-level connection errors into clear, actionable everyday English (zero technical jargon). */
+function humanize_imap_error(
+  err: unknown,
+  preset: ImapPresetKey,
+  oauthProviderHint?: "google" | "microsoft" | null,
+): string {
   const raw = err instanceof Error ? err.message : String(err);
   const responseText =
     typeof err === "object" && err !== null && "responseText" in err
@@ -497,48 +669,57 @@ function humanize_imap_error(err: unknown, preset: ImapPresetKey): string {
       : "";
   const combined = `${raw} ${responseText}`;
 
+  if (oauthProviderHint === "google") {
+    return "This email is hosted on Google Workspace / Gmail. Go back one step and tap 'Google / Gmail & Google Workspace' to connect it in 1 click without needing a password.";
+  }
+  if (oauthProviderHint === "microsoft") {
+    return "This company email is hosted on Microsoft 365 / Outlook, which uses Microsoft sign-in instead of normal passwords. Go back one step and choose 'Microsoft Outlook & Microsoft 365'.";
+  }
+
   if (/Application-specific password|app[- ]?password|WEBALERT/i.test(combined)) {
-    return "This email provider requires an App Password instead of your normal login password. Generate an App Password in your email account's Security settings and paste it here.";
+    return "Your email provider requires an App Password instead of your regular login password. Create an App Password in your email account's Security settings and paste it here.";
   }
   if (/IMAP.*disabled|enable IMAP/i.test(combined)) {
-    return "IMAP access is currently turned off in your email account. Enable IMAP in your webmail settings (for Zoho: Settings -> Mail Accounts -> IMAP Access) and try again.";
+    return "Mail client access is turned off in your email account. Turn it on in your webmail settings (for Zoho Mail: Settings -> Mail Accounts -> IMAP Access) and try again.";
   }
   if (/AUTHENTICATIONFAILED|Invalid credentials|LOGIN failed|auth/i.test(combined)) {
     if (preset === "yahoo") {
-      return "Yahoo rejected the password. Yahoo requires a 16-letter App Password from Yahoo Account Security -> Generate app password (your regular Yahoo password will not work).";
+      return "Yahoo rejected the password. Yahoo requires a 16-letter App Password from Yahoo Account Security -> Generate app password (your normal Yahoo password won't work).";
     }
     if (preset === "zoho") {
-      return "Zoho rejected the login. Check your email/password — if you use Two-Factor Authentication on Zoho, create an App-Specific Password in Zoho Account -> Security -> App Passwords, and ensure IMAP Access is turned on.";
+      return "Zoho Mail rejected the login. Double-check your email and password — if Two-Factor Authentication is active on Zoho, generate an App Password in Zoho Account -> Security -> App Passwords, and ensure Mail Client Access is enabled in Zoho Mail Settings.";
     }
-    return "Mail server rejected your email or password. Double-check both fields (if 2-Step Verification is enabled on your mailbox, use an App Password).";
+    return "Your email provider rejected this email or password. Double-check both fields (if 2-Step Verification is active on your mailbox, paste an App Password instead).";
   }
   if (/ENOTFOUND|getaddrinfo/i.test(combined)) {
-    return "Could not find that mail server address. Check the IMAP host name (for example, imap.hostinger.com or imap.yourcompany.com).";
+    return "We couldn't locate an active mail server for this email domain. Please check that the email address is spelled correctly.";
   }
   if (/ETIMEDOUT|ECONNREFUSED|timeout/i.test(combined)) {
-    return "Connection to the mail server timed out on port 993. Verify the IMAP server host and ensure SSL/TLS port 993 is supported.";
+    return "Your company's mail server took too long to respond. Please check your email address and try again in a moment.";
   }
-  return "Could not connect to your mailbox. Please verify your email address, password, and IMAP server settings.";
+  return "Could not connect to your mailbox. Please double-check your email address and password.";
 }
 
 async function try_single_imap_handshake(params: {
   host: string;
   port: number;
+  secure: boolean;
   email: string;
   password: string;
 }): Promise<void> {
   const client = new ImapFlow({
     host: params.host,
     port: params.port,
-    secure: params.port === 993,
+    secure: params.secure,
+    ...(params.secure ? {} : { doSTARTTLS: true }),
     auth: {
       user: params.email,
       pass: params.password,
     },
     logger: false,
-    connectionTimeout: 14_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
+    connectionTimeout: 11_000,
+    greetingTimeout: 8_000,
+    socketTimeout: 16_000,
   });
 
   try {
@@ -552,9 +733,11 @@ async function try_single_imap_handshake(params: {
 }
 
 /**
- * Verifies live read-only IMAP login before persisting an account.
- * Automatically tries regional fallback hosts (e.g. Zoho .in vs .com, Hostinger vs Titan,
- * or imap.<domain> / mail.<domain> for custom company domains).
+ * Verifies live read-only mailbox login before persisting an account.
+ * Automatically discovers the exact provider & regional host via DNS MX records
+ * (Zoho .in/.com/.eu/.au, Hostinger/Titan, GoDaddy, Yahoo, PrivateEmail, Fastmail,
+ * cPanel imap.<domain>/mail.<domain>) and tries encrypted TLS (993, then 143 STARTTLS)
+ * so users never have to configure server names or ports.
  */
 export async function verify_and_resolve_imap_credentials(input: {
   preset: ImapPresetKey;
@@ -565,7 +748,6 @@ export async function verify_and_resolve_imap_credentials(input: {
 }): Promise<ImapStoredCredentials> {
   const cleanEmail = input.email.trim().toLowerCase();
   const cleanPassword = input.password.trim();
-  const port = Number(input.port) || 993;
 
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error("Please enter a valid email address (for example, hr@yourcompany.com).");
@@ -574,47 +756,99 @@ export async function verify_and_resolve_imap_credentials(input: {
     throw new Error("Please enter your mailbox password or App Password.");
   }
 
-  const presetMeta = IMAP_PRESETS[input.preset] || IMAP_PRESETS.custom;
   const domain = cleanEmail.split("@")[1] || "";
+  const mxDiscovery = await discover_mail_hosts_from_dns(domain);
+  const effectivePreset: ImapPresetKey =
+    mxDiscovery.detectedPreset && mxDiscovery.detectedPreset !== "custom"
+      ? mxDiscovery.detectedPreset
+      : input.preset;
+  const presetMeta = IMAP_PRESETS[effectivePreset] || IMAP_PRESETS.custom;
 
+  // Prioritize DNS MX-discovered hosts first (most accurate for custom domains),
+  // followed by explicit input host (if any) and preset regional fallbacks.
   const candidateHosts: string[] = [];
-  if (input.host && input.host.trim()) {
-    candidateHosts.push(input.host.trim().toLowerCase());
-  }
-  if (presetMeta.host && !candidateHosts.includes(presetMeta.host)) {
-    candidateHosts.push(presetMeta.host);
-  }
-  for (const fb of presetMeta.fallbackHosts || []) {
-    if (!candidateHosts.includes(fb)) candidateHosts.push(fb);
-  }
-  if (candidateHosts.length === 0 && domain) {
-    candidateHosts.push(`imap.${domain}`, `mail.${domain}`);
+  const pushUnique = (h?: string) => {
+    const clean = (h || "").trim().toLowerCase();
+    if (clean && !candidateHosts.includes(clean)) candidateHosts.push(clean);
+  };
+
+  for (const h of mxDiscovery.hosts) pushUnique(h);
+  if (input.host && input.host.trim()) pushUnique(input.host);
+  pushUnique(presetMeta.host);
+  for (const fb of presetMeta.fallbackHosts || []) pushUnique(fb);
+  if (domain) {
+    pushUnique(`imap.${domain}`);
+    pushUnique(`mail.${domain}`);
   }
 
   let lastError: unknown = null;
-  for (const candidateHost of candidateHosts) {
+  const isAuthFailure = (e: unknown) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    const resp =
+      typeof e === "object" && e !== null && "responseText" in e
+        ? String((e as { responseText?: unknown }).responseText || "")
+        : "";
+    return /AUTHENTICATIONFAILED|Invalid credentials|LOGIN failed|app[- ]?password|WEBALERT|IMAP.*disabled/i.test(
+      `${msg} ${resp}`,
+    );
+  };
+
+  // Pass 1: Standard implicit SSL/TLS (993) across candidate hosts
+  for (const candidateHost of candidateHosts.slice(0, 6)) {
     try {
       await try_single_imap_handshake({
         host: candidateHost,
-        port,
+        port: 993,
+        secure: true,
         email: cleanEmail,
         password: cleanPassword,
       });
       return {
         kind: "imap_v1",
-        preset: input.preset,
+        preset: effectivePreset,
         host: candidateHost,
-        port,
-        secure: port === 993,
+        port: 993,
+        secure: true,
         email: cleanEmail,
         password: cleanPassword,
       };
     } catch (err) {
       lastError = err;
+      // Note: for Zoho, wrong region (e.g. .com vs .in) returns AUTHENTICATIONFAILED,
+      // so keep trying remaining regional Zoho hosts; stop early on single-host providers like Yahoo/Google
+      if (isAuthFailure(err) && effectivePreset !== "zoho" && mxDiscovery.hosts.includes(candidateHost)) {
+        break;
+      }
     }
   }
 
-  throw new Error(humanize_imap_error(lastError, input.preset));
+  // Pass 2: STARTTLS (143) automatic fallback ONLY when 993 timed out / refused on a custom self-hosted server
+  if (lastError && !isAuthFailure(lastError) && effectivePreset === "custom") {
+    for (const candidateHost of candidateHosts.slice(0, 2)) {
+      try {
+        await try_single_imap_handshake({
+          host: candidateHost,
+          port: 143,
+          secure: false,
+          email: cleanEmail,
+          password: cleanPassword,
+        });
+        return {
+          kind: "imap_v1",
+          preset: effectivePreset,
+          host: candidateHost,
+          port: 143,
+          secure: false,
+          email: cleanEmail,
+          password: cleanPassword,
+        };
+      } catch (err) {
+        lastError = err;
+      }
+    }
+  }
+
+  throw new Error(humanize_imap_error(lastError, effectivePreset, mxDiscovery.oauthProviderHint));
 }
 
 /**
@@ -635,6 +869,7 @@ export async function fetch_imap_messages_page(params: {
     host: creds.host,
     port: creds.port,
     secure: creds.secure,
+    ...(creds.secure ? {} : { doSTARTTLS: true }),
     auth: {
       user: creds.email,
       pass: creds.password,

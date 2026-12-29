@@ -60,14 +60,15 @@ export async function POST(request: Request) {
                     port: portInput,
                 });
 
-                // 2. Encrypt credentials with AES-256-GCM before storing
+                // 2. Encrypt credentials with AES-256-GCM before storing (uses DNS-verified preset badge)
+                const resolvedPreset = verifiedCreds.preset || preset;
                 const encryptedCreds = serialize_encrypted_imap_credentials(verifiedCreds);
                 const savedAccount = await upsert_connected_email_account(admin, {
                     userId: user.id,
                     provider: "imap",
                     emailAddress: verifiedCreds.email,
                     encryptedCredentials: encryptedCreds,
-                    grantedScopes: [`strike_provider:imap:${preset}`, "imap.readonly"],
+                    grantedScopes: [`strike_provider:imap:${resolvedPreset}`, "imap.readonly"],
                     providerUserId: `imap:${verifiedCreds.host}`,
                 });
 
@@ -79,7 +80,7 @@ export async function POST(request: Request) {
                     try {
                         const { notify_mailbox_connected_whatsapp } = await import("@/modules/whatsapp/whatsapp");
                         const { notify_owner_activity_via_smtp, record_audit_log } = await import("@/modules/admin/admin-auth.service");
-                        const providerLabel = IMAP_PRESETS[preset]?.label || "Business Mail";
+                        const providerLabel = IMAP_PRESETS[resolvedPreset]?.label || "Business Mail";
                         const nowIso = new Date().toISOString();
                         await notify_mailbox_connected_whatsapp(admin, {
                             userId: user.id,

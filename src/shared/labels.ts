@@ -95,17 +95,25 @@ export const IMAP_PRESETS: Record<ImapPresetKey, ImapPresetMeta> = {
     fallbackHosts: ["imap.titan.email"],
     port: 993,
     webmailUrl: "https://mail.hostinger.com/",
-    hint: "Enter your full company email (such as hr@yourdomain.in) and your Hostinger mailbox password.",
+    hint: "Enter your full company email (such as hr@yourdomain.in) and your Hostinger mailbox password. Server settings are detected automatically.",
   },
   zoho: {
     key: "zoho",
     label: "Zoho Mail",
     shortLabel: "Zoho Mail",
     host: "imappro.zoho.in",
-    fallbackHosts: ["imappro.zoho.com", "imap.zoho.in", "imap.zoho.com", "imappro.zoho.eu"],
+    fallbackHosts: [
+      "imap.zoho.in",
+      "imappro.zoho.com",
+      "imap.zoho.com",
+      "imappro.zoho.eu",
+      "imap.zoho.eu",
+      "imappro.zoho.com.au",
+      "imap.zoho.com.au",
+    ],
     port: 993,
     webmailUrl: "https://mail.zoho.com/",
-    hint: "Ensure IMAP Access is enabled in Zoho Mail Settings -> Mail Accounts -> IMAP. If 2-Step Verification is active, use a Zoho App Password.",
+    hint: "Make sure Mail Client Access is turned on in Zoho Mail Settings -> Mail Accounts. If you use 2-Step Verification on Zoho, paste a Zoho App Password.",
   },
   yahoo: {
     key: "yahoo",
@@ -122,7 +130,7 @@ export const IMAP_PRESETS: Record<ImapPresetKey, ImapPresetMeta> = {
     shortLabel: "GoDaddy",
     host: "imap.secureserver.net",
     port: 993,
-    hint: "For GoDaddy Workspace Email. If your GoDaddy mailbox opens inside Outlook, choose Microsoft 365 instead.",
+    hint: "Enter your GoDaddy email and password. (If your GoDaddy email opens inside Microsoft Outlook, go back one step and pick Microsoft Outlook & 365.)",
   },
   custom: {
     key: "custom",
@@ -130,7 +138,7 @@ export const IMAP_PRESETS: Record<ImapPresetKey, ImapPresetMeta> = {
     shortLabel: "Other Company",
     host: "",
     port: 993,
-    hint: "Enter your company mail server (such as imap.yourcompany.com or mail.yourcompany.com) on port 993.",
+    hint: "Just enter your company email (like hr@yourcompany.com or info@yourcompany.com) and password — Strike finds your company's mail server automatically.",
   },
 };
 

@@ -19,7 +19,6 @@ import {
   Blocks,
   Building2,
   CheckCircle2,
-  ChevronDown,
   Compass,
   Eye,
   EyeOff,
@@ -36,7 +35,6 @@ import {
   Moon,
   Plus,
   Search,
-  Server,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -816,9 +814,6 @@ export function DashboardShell({
   const [imapEmail, setImapEmail] = useState("");
   const [imapPassword, setImapPassword] = useState("");
   const [showImapPassword, setShowImapPassword] = useState(false);
-  const [imapHost, setImapHost] = useState(IMAP_PRESETS.hostinger.host);
-  const [imapPort, setImapPort] = useState("993");
-  const [showAdvancedImap, setShowAdvancedImap] = useState(false);
   const [imapSubmitting, setImapSubmitting] = useState(false);
   const [imapFeedback, setImapFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
@@ -1127,9 +1122,6 @@ export function DashboardShell({
 
   function handleSelectImapPreset(nextPreset: ImapPresetKey) {
     setImapPreset(nextPreset);
-    setImapHost(IMAP_PRESETS[nextPreset].host);
-    setImapPort(String(IMAP_PRESETS[nextPreset].port));
-    setShowAdvancedImap(nextPreset === "custom");
     setImapFeedback(null);
   }
 
@@ -1146,8 +1138,6 @@ export function DashboardShell({
           preset: imapPreset,
           email: imapEmail.trim(),
           password: imapPassword,
-          host: imapHost.trim(),
-          port: Number(imapPort) || 993,
         }),
       });
       const data = (await res.json()) as {
@@ -2195,9 +2185,24 @@ export function DashboardShell({
                     type="email"
                     required
                     autoComplete="email"
-                    placeholder={imapPreset === "yahoo" ? "you@yahoo.com" : "hr@yourcompany.com"}
+                    placeholder={
+                      imapPreset === "yahoo"
+                        ? "you@yahoo.com"
+                        : imapPreset === "zoho"
+                          ? "you@zohomail.in or hr@yourcompany.com"
+                          : "hr@yourcompany.com"
+                    }
                     value={imapEmail}
-                    onChange={(e) => setImapEmail(e.target.value)}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setImapEmail(nextVal);
+                      const domainPart = (nextVal.split("@")[1] || "").toLowerCase();
+                      if (/^(yahoo|ymail|rocketmail)\./.test(domainPart)) {
+                        setImapPreset("yahoo");
+                      } else if (/^zoho(mail)?\./.test(domainPart)) {
+                        setImapPreset("zoho");
+                      }
+                    }}
                     style={{
                       width: "100%",
                       padding: "10px 12px",
@@ -2210,7 +2215,7 @@ export function DashboardShell({
                   />
                 </div>
 
-                {/* Password / App Password */}
+                {/* Password / App Password (Zero server/port setup — auto-discovered via DNS MX) */}
                 <div>
                   <label htmlFor="imap-password-input" style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, color: "var(--ink)", marginBottom: 5 }}>
                     {imapPreset === "yahoo" ? "Yahoo App Password (16 letters)" : "Mailbox Password / App Password"}
@@ -2253,82 +2258,6 @@ export function DashboardShell({
                       {showImapPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
                   </div>
-                </div>
-
-                {/* Collapsible Server Details (auto-filled for Hostinger/Zoho/Yahoo/GoDaddy, expanded for Custom) */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowAdvancedImap((v) => !v)}
-                    style={{
-                      border: 0,
-                      background: "transparent",
-                      padding: 0,
-                      fontSize: "0.76rem",
-                      fontWeight: 650,
-                      color: "var(--muted)",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 5,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <Server size={13} />
-                    <span>
-                      Server settings {imapHost ? `(${imapHost}:${imapPort})` : "(Required for custom host)"}
-                    </span>
-                    <ChevronDown
-                      size={13}
-                      style={{
-                        transform: showAdvancedImap ? "rotate(180deg)" : "none",
-                        transition: "transform 0.15s ease",
-                      }}
-                    />
-                  </button>
-
-                  {showAdvancedImap && (
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: 10, marginTop: 8 }}>
-                      <div>
-                        <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", marginBottom: 4 }}>
-                          Incoming Mail Server (IMAP)
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="imap.yourcompany.com"
-                          value={imapHost}
-                          onChange={(e) => setImapHost(e.target.value)}
-                          style={{
-                            width: "100%",
-                            padding: "8px 10px",
-                            borderRadius: 9,
-                            border: "1px solid var(--line)",
-                            background: "var(--surface)",
-                            color: "var(--ink)",
-                            fontSize: "0.82rem",
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 650, color: "var(--muted)", marginBottom: 4 }}>
-                          SSL Port
-                        </label>
-                        <input
-                          type="number"
-                          value={imapPort}
-                          onChange={(e) => setImapPort(e.target.value)}
-                          style={{
-                            width: "100%",
-                            padding: "8px 10px",
-                            borderRadius: 9,
-                            border: "1px solid var(--line)",
-                            background: "var(--surface)",
-                            color: "var(--ink)",
-                            fontSize: "0.82rem",
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {imapFeedback && (
